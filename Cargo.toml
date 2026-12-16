@@ -1,6 +1,6 @@
 [workspace]
 members = ["apps/menta", "crates/audio-engine"]
-exclude = ["vendor/cpal", "vendor/plughost-helper", "vendor/plughost-formats", "vendor/symphonia-bundle-mp3"]
+exclude = ["apps/marfil-player", "vendor/cpal", "vendor/plughost-helper", "vendor/plughost-formats", "vendor/symphonia-bundle-mp3"]
 default-members = ["apps/menta", "crates/audio-engine"]
 resolver = "3"
 

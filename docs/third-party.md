@@ -9,3 +9,5 @@ Cargo.lock records the Rust dependency versions. Each dependency has its own lic
 - Font, icon and codec notices are in apps/menta/assets.
 
 Windows ASIO builds require the Steinberg ASIO SDK, downloaded separately by apps/menta/setup-asio.ps1. The SDK is not included in this repository. Review its license, including the GPL and proprietary licensing options, before distributing builds that include ASIO. The project license remains undecided.
+
+Marfil Player builds its native host against JUCE and the ASIO SDK fetched at pinned revisions. JUCE has its own licensing terms and its dependencies carry separate notices. Review JUCE, ASIO, VST3 SDK and plug-in hosting terms before distributing binaries. Its bundled fonts and icons retain their license files under apps/marfil-player/src/assets.

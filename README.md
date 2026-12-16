@@ -6,7 +6,7 @@ I’m Genaro Ochoa, a composer, sound designer, educator and multimedia producer
 
 ## How the applications fit together
 
-Marfil Player, a completed standalone instrument player with one VSTi slot, established the visual and technical direction. It lives outside this repository.
+[Marfil Player](apps/marfil-player/) is a standalone instrument player with one VSTi slot. It established the visual and technical direction.
 
 Menta puts processing, metering and playback to work in a single waveform editor. **Matista** is planned for live shows and installations, where cues need coordinated media playback and routing. Its audio scope includes effects and excludes instrument hosting. **Mezcal** is a planned workstation for composition, production and audiovisual scoring. Each application should be useful on its own and reuse proven components where their requirements overlap.
 

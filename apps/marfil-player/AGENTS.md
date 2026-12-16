@@ -1,0 +1,1 @@
+Work in this directory. Marfil Player is an independent Cargo project with its own lockfile and native host. Run cargo test --locked and use the platform build script when changing the host or packaging. Preserve third-party notices.
