@@ -439,6 +439,27 @@ pub struct Player {
     pub source: Audio,
     pub offset: usize,
 }
+#[cfg(test)]
+thread_local! {
+    static TEST_PLAYBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) struct TestPlayback;
+#[cfg(test)]
+impl TestPlayback {
+    pub fn install() -> Self {
+        TEST_PLAYBACK.with(|enabled| assert!(!enabled.replace(true)));
+        Self
+    }
+}
+#[cfg(test)]
+impl Drop for TestPlayback {
+    fn drop(&mut self) {
+        TEST_PLAYBACK.with(|enabled| enabled.set(false));
+    }
+}
+
 impl Player {
     pub fn start(
         a: Audio,
@@ -448,6 +469,21 @@ impl Player {
         offset: usize,
         options: &crate::ui::Options,
     ) -> Result<Self> {
+        #[cfg(test)]
+        if TEST_PLAYBACK.with(|enabled| enabled.get()) {
+            ensure!(start < end && end <= a.len(), "Empty playback");
+            return Ok(Self {
+                _stream: Box::new(()),
+                controls: Arc::new(Controls::default()),
+                meters: Default::default(),
+                rack: false,
+                origin: start + offset,
+                cursor: Arc::new(AtomicUsize::new(start)),
+                end,
+                source: a,
+                offset,
+            });
+        }
         Self::play(a, start, end, repeat, offset, options, None, (0., 0., 0.))
     }
     pub fn play(

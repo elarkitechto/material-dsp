@@ -284,18 +284,19 @@ fn menus_and_holds() {
 
 #[test]
 fn playback_refreshes_spectrum_and_scrolls() -> anyhow::Result<()> {
+    let _output = crate::doc::TestPlayback::install();
     let mut screen = Screen::new();
     let mut audio = screen.app.docs[0].snap.a.clone();
     audio.gain(0.);
     let mut player = Player::start(audio.clone(), 0, audio.len(), true, 0, &Default::default())?;
-    // The device receives silence. Feed a steady tone to the visualizer only.
+    // Feed a steady tone to the visualizer and advance the playback cursor.
     player.source.x =
         crate::pcm::Pcm::new((0..96000).map(|i| ((i / 2) as f32 * 0.13).sin()).collect());
     screen.app.docs[0].view = [0, 500];
     screen.app.desk.follow = true;
     screen.app.desk.freq = true;
+    player.cursor.store(4000, std::sync::atomic::Ordering::Relaxed);
     screen.app.player = Some(player);
-    std::thread::sleep(Duration::from_millis(160));
     screen.draw(vec![]);
     assert!(screen.app.docs[0].view[0] > 0);
     assert!(screen.app.spectrum.iter().any(|v| *v > -6.));
@@ -427,6 +428,7 @@ fn file_selection_and_preview() {
 
 #[test]
 fn footer_previews_without_changing_waveform() {
+    let _output = crate::doc::TestPlayback::install();
     let mut s = Screen::new();
     let mut a = s.app.docs[0].snap.a.clone();
     a.gain(0.);
@@ -530,7 +532,9 @@ fn window_title_and_close_button() {
         .ctx
         .memory(|m| m.area_rect(Id::new("Plug-in manager")))
         .unwrap();
-    s.click(window.right() - 29., window.top() + 19.);
+    // `window` is in egui coordinates, while click() accepts prototype coordinates.
+    let popup_offset = (28. - TITLE_HEIGHT) / 2.;
+    s.click(window.right() - 29., window.top() + 19. + popup_offset);
     assert!(s.app.popup.is_empty());
 }
 
