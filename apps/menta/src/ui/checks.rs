@@ -534,7 +534,12 @@ fn window_title_and_close_button() {
         .unwrap();
     // `window` is in egui coordinates, while click() accepts prototype coordinates.
     let popup_offset = (28. - TITLE_HEIGHT) / 2.;
-    s.click(window.right() - 29., window.top() + 19. + popup_offset);
+    let close_x = if cfg!(target_os = "macos") {
+        window.left() + 22.
+    } else {
+        window.right() - 29.
+    };
+    s.click(close_x, window.top() + 19. + popup_offset);
     assert!(s.app.popup.is_empty());
 }
 
