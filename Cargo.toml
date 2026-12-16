@@ -1,0 +1,16 @@
+[workspace]
+members = ["apps/menta", "crates/audio-engine"]
+exclude = ["vendor/cpal", "vendor/plughost-helper", "vendor/plughost-formats", "vendor/symphonia-bundle-mp3"]
+default-members = ["apps/menta", "crates/audio-engine"]
+resolver = "3"
+
+[profile.dev]
+debug=0
+opt-level=1
+[profile.dev.package."*"]
+opt-level=1
+
+[patch.crates-io]
+plughost-formats = { path = "vendor/plughost-formats" }
+symphonia-bundle-mp3 = { path = "vendor/symphonia-bundle-mp3" }
+

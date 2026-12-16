@@ -1,0 +1,1030 @@
+use super::*;
+pub(super) fn flag(p: &Painter, x: f32, y: f32, c: Color32) {
+    marker(p, x, y, 1., c);
+}
+pub(super) fn marker(p: &Painter, x: f32, y: f32, scale: f32, c: Color32) {
+    p.add(Shape::convex_polygon(
+        [(0., 0.), (12., 0.), (12., 8.), (6., 15.), (0., 8.)]
+            .map(|(a, b)| pos2(x + (a - 6.) * scale, y + b * scale))
+            .to_vec(),
+        c,
+        Stroke::NONE,
+    ));
+}
+fn draw_signal(
+    p: &Painter,
+    d: &Doc,
+    c: usize,
+    r: Rect,
+    [l, h]: [usize; 2],
+    zoom: f32,
+    nav: bool,
+    wave: Color32,
+    gain: f32,
+    fade: Option<Fade>,
+) {
+    let q = p.with_clip_rect(r);
+    let width = r.width().ceil() as usize;
+    let n = h - l;
+    let [begin, end] = d.range();
+    let scale = amp(gain);
+    let y = |v: f32, i: usize| {
+        let v = if d.mask[c] && i >= begin && i < end {
+            v * scale
+        } else {
+            v
+        };
+        let v = if d.mask[c] {
+            v * fade.map_or(1., |f| f.gain(i))
+        } else {
+            v
+        };
+        r.center().y - v * zoom * r.height() * 0.5
+    };
+    let color = |i| {
+        if nav && !(d.mask[c] && i >= d.sel[0] && i < d.sel[1]) {
+            wave
+        } else if !d.mask[c] {
+            wave.gamma_multiply(0.26)
+        } else if i >= d.sel[0] && i < d.sel[1] {
+            Color32::from_rgb(49, 88, 76)
+        } else {
+            wave
+        }
+    };
+    if n < width {
+        let mut prev = None;
+        for i in l..h {
+            let pt = pos2(
+                r.left() + (i - l) as f32 * r.width() / n as f32,
+                y(d.snap.a.x.sample(i * d.snap.a.ch + c), i),
+            );
+            if let Some(last) = prev {
+                q.line_segment([last, pt], (1.35, color(i)));
+            }
+            prev = Some(pt);
+            if n * 6 < width {
+                q.circle_filled(pt, 2.5, color(i));
+            }
+        }
+        return;
+    }
+    let mut mesh = Mesh::default();
+    for j in 0..=width {
+        let i = l + j.min(width - 1) * n / width;
+        let e = l + (j + 1).min(width) * n / width;
+        let (lo, hi) = d.minmax(c, i, e);
+        let x = r.left() + j as f32;
+        let idx = mesh.vertices.len() as u32;
+        let col = color(i);
+        mesh.colored_vertex(pos2(x, y(hi, i) - 0.35), col);
+        mesh.colored_vertex(pos2(x, y(lo, i) + 0.35), col);
+        if j > 0 {
+            mesh.add_triangle(idx - 2, idx - 1, idx);
+            mesh.add_triangle(idx, idx - 1, idx + 1);
+        }
+    }
+    q.add(Shape::mesh(mesh));
+}
+impl App {
+    pub(super) fn wave(&mut self, u: &mut Ui, r: Rect, cmd: &mut String) {
+        fill(u, r, PANEL);
+        let left = r.left();
+        let top = r.top();
+        let w = r.width();
+        let mut tabs = child(u, rect(left, top, w - 68., 28.), "tabs");
+        let mut select = None;
+        ScrollArea::horizontal().show(&mut tabs, |ui| {
+            ui.horizontal(|ui| {
+                for (i, d) in self.docs.iter().enumerate() {
+                    if i != self.idx && !self.desk.all_tabs && !self.desk.no_left {
+                        continue;
+                    }
+                    let width = (d.name().len() as f32 * 6.4 + 52.).clamp(174., 220.);
+                    let tr = ui.allocate_space(vec2(width, 28.)).1;
+                    let caption = if i == self.idx {
+                        let mut v = d.name();
+                        if v.chars().count() > ((width - 60.) / 6.4) as usize {
+                            v = v
+                                .chars()
+                                .take(((width - 66.) / 6.4) as usize)
+                                .collect::<String>()
+                                + "…";
+                        }
+                        v
+                    } else {
+                        d.name()
+                    };
+                    if tab(ui, tr, &caption, i == self.idx)
+                        .on_hover_text(d.name())
+                        .clicked()
+                    {
+                        select = Some(i);
+                    }
+                    if i == self.idx {
+                        let cr = rect(tr.right() - 40., top, 24., 26.);
+                        glyph(ui.painter(), cr.center(), "Small close", DIM);
+                        if hit(ui, cr).clicked() {
+                            *cmd = "Close".into();
+                        }
+                    }
+                }
+            });
+        });
+        if let Some(i) = select {
+            self.switch(i)
+        }
+        if self.desk.freq && close_panel(u, r.right() - 30., top) {
+            *cmd = "Frequency analysis".into();
+        }
+        let nav = rect(left + 8., top + 32., w - 52., 32.);
+        fill(u, nav, BG);
+        if self.docs.is_empty() {
+            inactive_icon(u, r.right() - 36., top + 34., "Fit all");
+        } else if icon(u, r.right() - 36., top + 34., "Fit all", false).clicked() {
+            *cmd = "Fit".into();
+        }
+        let o = &self.prefs.options;
+        let wave = WAVE;
+        let y = r.bottom() - 40.;
+        let body = rect(left + 8., top + 118., w - 90., y - top - 118.);
+        block(
+            u,
+            rect(left + 8., body.top(), body.width() + 10., body.height()),
+            BG,
+        );
+        let tx = if w < 700. { left + 225. } else { r.center().x };
+        for (name, offset) in [
+            ("Back", -120.),
+            ("Forward", -88.),
+            ("Loop", -48.),
+            ("Stop", -8.),
+            ("Pause", 24.),
+            ("Play", 56.),
+            ("Record", 96.),
+        ] {
+            if !self.command_available(name) {
+                inactive_icon(
+                    u,
+                    tx + offset * if w < 700. { 0.88 } else { 1. },
+                    y + 6.,
+                    name,
+                );
+                continue;
+            }
+            let res = icon(
+                u,
+                tx + offset * if w < 700. { 0.88 } else { 1. },
+                y + 6.,
+                name,
+                (name == "Loop" && self.repeat) || (name == "Play" && self.player.is_some()),
+            );
+            if res.clicked() {
+                match name {
+                    "Loop" => self.repeat = !self.repeat,
+                    "Pause" => self.player = None,
+                    "Play" if self.player.is_some() => {}
+                    "Back" | "Forward" => {
+                        if let Some(d) = self.docs.get_mut(self.idx) {
+                            self.player = None;
+                            d.pos = if name == "Back" { 0 } else { d.snap.a.len() };
+                            d.sel = [d.pos; 2];
+                        }
+                    }
+                    _ => *cmd = name.into(),
+                }
+            }
+        }
+        for (name, dx) in [
+            ("Vertical zoom in", 208.),
+            ("Vertical zoom out", 178.),
+            ("Zoom in", 141.),
+            ("Zoom out", 111.),
+            ("Fit all", 74.),
+        ] {
+            if dx > w - 345. {
+                continue;
+            }
+            if self.docs.is_empty() {
+                inactive_icon(u, r.right() - dx, y + 6., name);
+                continue;
+            }
+            if icon(u, r.right() - dx, y + 6., name, false).clicked() {
+                match name {
+                    "Vertical zoom in" => self.zoom = (self.zoom * 2.).min(2048.),
+                    "Vertical zoom out" => self.zoom = (self.zoom * 0.5).max(0.125),
+                    "Fit all" => *cmd = "Fit".into(),
+                    _ => *cmd = name.into(),
+                }
+            }
+        }
+        for dx in [146., 81.] {
+            if dx > w - 345. {
+                continue;
+            }
+            block(u, rect(r.right() - dx, y + 11., 1., 18.), GRID);
+        }
+        if let Some(d) = self.docs.get_mut(self.idx) {
+            let tr = rect(left + 10., y + 6., 104., 28.);
+            let mut clock = child(u, tr, "transport-clock");
+            clock.style_mut().override_font_id = Some(FontId::monospace(16.));
+            if time_value(
+                &mut clock,
+                tr,
+                &mut d.pos,
+                d.snap.a.len(),
+                d.snap.a.sr,
+                self.desk.samples,
+                M,
+            ) {
+                self.player = None;
+                d.sel = [d.pos; 2];
+            }
+        } else {
+            mono(u, rect(left + 12., y + 6., 110., 28.), "00:00.000", M);
+        }
+        let Some(d) = self.docs.get_mut(self.idx) else {
+            let r = Rect::from_center_size(body.center(), vec2(162., 32.));
+            if button(u, r, "Open or drop audio files", false).clicked() {
+                *cmd = "Open".into();
+            }
+            return;
+        };
+        d.scale.resize(&mut d.view, d.snap.a.len(), body.width());
+        let a = &d.snap.a;
+        let n = a.len();
+        let k = a.ch;
+        let sr = a.sr;
+        if let Some(player) = &self.player {
+            d.pos = (player.cursor.load(Ordering::Relaxed) + player.offset).min(n);
+            if self.desk.follow {
+                follow(&mut d.view, n, d.pos, o.centered);
+            }
+        }
+        let [l, h] = d.view;
+        let span = h - l;
+        let (major, minor) = ruler::steps(span, body.width(), sr, self.desk.samples);
+        let inner = nav.shrink2(vec2(2., 1.));
+        let navx = |i: usize| inner.left() + inner.width() * i as f32 / n as f32;
+        for c in 0..k {
+            let height = inner.height() / k as f32;
+            if d.mask[c] && d.sel[0] < d.sel[1] {
+                let start = navx(d.sel[0]);
+                let width = (navx(d.sel[1]) - start).max(1.);
+                block(
+                    u,
+                    rect(
+                        start.min(inner.right() - 1.),
+                        inner.top() + height * c as f32,
+                        width,
+                        height - 1.,
+                    ),
+                    SEL,
+                );
+            }
+            draw_signal(
+                u.painter(),
+                d,
+                c,
+                rect(
+                    inner.left(),
+                    inner.top() + height * c as f32,
+                    inner.width(),
+                    height - 1.,
+                ),
+                [0, n],
+                1.,
+                true,
+                wave,
+                self.desk.gain,
+                None,
+            );
+        }
+        u.painter().vline(navx(d.pos), inner.y_range(), (1., RED));
+        let visible = Rect::from_x_y_ranges(navx(l)..=navx(h), nav.y_range());
+        u.painter()
+            .rect_filled(visible, 0., Color32::from_white_alpha(22));
+        u.painter()
+            .rect_stroke(visible, 0., (1., M), StrokeKind::Inside);
+        let res = u.interact(nav, Id::new("navigator"), Sense::click_and_drag());
+        if (res.clicked() || res.dragged())
+            && let Some(pt) = res.interact_pointer_pos()
+        {
+            let i = ((pt.x - inner.left()) / inner.width() * n as f32) as usize;
+            let key = res.id.with("offset");
+            if res.drag_started() {
+                let origin = u.input(|i| i.pointer.press_origin()).unwrap_or(pt);
+                let grab = if visible.contains(origin) {
+                    (((origin.x - navx(l)) / inner.width()) * n as f32).round() as usize
+                } else {
+                    span / 2
+                };
+                u.data_mut(|d| d.insert_temp(key, grab));
+            }
+            let offset = if res.clicked() {
+                span / 2
+            } else {
+                u.data(|d| d.get_temp(key)).unwrap_or(span / 2)
+            };
+            let start = i.saturating_sub(offset).min(n - span);
+            d.view = [start, start + span];
+        }
+        for (i, x) in [navx(l), navx(h)].into_iter().enumerate() {
+            let rr = rect(x - 6., nav.top() + 1., 12., 30.);
+            fill(u, rr, RAISED);
+            for dx in [-2., 1.] {
+                block(u, rect(x + dx, rr.top() + 5., 1., 20.), QUIET);
+            }
+            let grip = u
+                .interact(rr, Id::new(("grip", i)), Sense::drag())
+                .on_hover_cursor(CursorIcon::ResizeHorizontal);
+            if grip.dragged()
+                && let Some(p) = grip.interact_pointer_pos()
+            {
+                let val = ((p.x - inner.left()) / inner.width() * n as f32).round() as usize;
+                d.view[i] = if i == 0 {
+                    val.min(h - 1)
+                } else {
+                    val.clamp(l + 1, n)
+                };
+            }
+        }
+        if self.desk.freq {
+            block(
+                u,
+                rect(left + 8., top + 68., w - 16., r.height() - 108.),
+                PANEL,
+            );
+            return;
+        }
+        let x = |i: usize| body.left() + (i as f64 - l as f64) as f32 / span as f32 * body.width();
+        let f = |x: f32| ((x - body.left()) / body.width()).clamp(0., 1.);
+        let pos = |x: f32| (l + (f(x) * span as f32).round() as usize).min(h);
+        let ruler = rect(left + 8., top + 86., w - 16., 32.);
+        fill(u, ruler, FIELD);
+        fill(
+            u,
+            Rect::from_min_max(body.right_top(), pos2(ruler.right(), body.bottom())),
+            FIELD,
+        );
+        block(u, rect(body.right(), body.top(), 2., body.height()), BASE);
+        let timeline = rect(body.left(), ruler.top(), body.width(), body.height() + 32.);
+        let p = u.painter().with_clip_rect(timeline);
+        let response = u
+            .interact(body, Id::new("wave"), Sense::click_and_drag())
+            .on_hover_cursor(if self.desk.hand {
+                CursorIcon::Grab
+            } else {
+                CursorIcon::Text
+            });
+        if let Some(pt) = response.interact_pointer_pos() {
+            let snap = |i: usize| {
+                if self.desk.snap {
+                    ruler::snap(
+                        i,
+                        a,
+                        self.desk.snap_mode,
+                        major,
+                        minor,
+                        (span as f32 * 6. / body.width()).ceil() as usize,
+                    )
+                } else {
+                    i
+                }
+            };
+            if response.clicked_by(PointerButton::Primary) {
+                let next = snap(pos(pt.x));
+                d.sel = if u.input(|i| i.modifiers.shift) {
+                    [next.min(d.pos), next.max(d.pos)]
+                } else {
+                    [next; 2]
+                };
+                d.pos = d.sel[0];
+                self.player = None;
+            }
+            if response.double_clicked() {
+                d.sel = [0, n];
+                d.pos = 0;
+            }
+            if response.drag_started() {
+                self.anchor = snap(pos(u.input(|i| i.pointer.press_origin()).unwrap_or(pt).x));
+                self.player = None;
+            }
+            if response.dragged_by(PointerButton::Primary) {
+                if self.desk.hand {
+                    u.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                    let start = (l as f64
+                        - response.drag_delta().x as f64 * span as f64 / body.width() as f64)
+                        .round()
+                        .clamp(0., (n - span) as f64) as usize;
+                    d.view = [start, start + span];
+                } else {
+                    let b = snap(pos(pt.x));
+                    d.sel = [self.anchor.min(b), self.anchor.max(b)];
+                    d.pos = d.sel[0];
+                }
+            }
+        }
+        response.context_menu(|ui| {
+            for name in [
+                "Cut",
+                "Copy",
+                "Paste",
+                "Crop",
+                "Delete",
+                "Insert silence",
+                "Gain",
+                "Normalize peak",
+                "Fade in",
+                "Fade out",
+                "Add marker",
+                "Zoom selection",
+                "Fit",
+            ] {
+                if ui.button(name).clicked() {
+                    *cmd = name.into();
+                    ui.close();
+                }
+            }
+        });
+        let pan = rect(body.center().x - 16., ruler.top() + 1., 32., 8.);
+        let head_rect = rect(x(d.pos) - 7., body.top() - 16., 14., 16.).intersect(ruler);
+        let bar = u
+            .interact(
+                rect(body.left(), ruler.top(), body.width(), 32.),
+                Id::new("time-ruler"),
+                Sense::click_and_drag(),
+            )
+            .on_hover_cursor(CursorIcon::Default);
+        if bar.hovered()
+            && d.sel[0] != d.sel[1]
+            && u.input(|i| {
+                i.pointer
+                    .hover_pos()
+                    .is_some_and(|pt| d.sel.iter().any(|&v| (pt.x - x(v)).abs() < 5.))
+            })
+        {
+            u.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
+        bar.context_menu(|ui| ruler::time_menu(ui, &mut self.desk, cmd, true));
+        if bar.clicked()
+            && let Some(pt) = bar.interact_pointer_pos()
+        {
+            let at = pos(pt.x);
+            d.pos = if self.desk.snap {
+                ruler::snap(at, a, self.desk.snap_mode, major, minor, (span as f32 * 6. / body.width()).ceil() as usize)
+            } else { at };
+            d.sel = [d.pos; 2];
+            self.player = None;
+        }
+        if bar.drag_started_by(PointerButton::Primary)
+            && let Some(pt) = u.input(|i| i.pointer.press_origin())
+        {
+            let [a, b] = d.sel;
+            let mode = if self.desk.hand || (span < n && pan.contains(pt)) {
+                4
+            } else if head_rect.contains(pt)
+                && (a == b || (pt.x - x(a)).abs() > 5. && (pt.x - x(b)).abs() > 5.)
+            {
+                5
+            } else if a == b {
+                0
+            } else if (pt.x - x(a)).abs() < 5. {
+                1
+            } else if (pt.x - x(b)).abs() < 5. {
+                2
+            } else if pt.x > x(a) && pt.x < x(b) {
+                3
+            } else {
+                0
+            };
+            self.desk.ruler_origin = Some((if mode == 4 { l } else { pos(pt.x) }, d.sel, mode));
+            self.player = None;
+        }
+        if bar.dragged_by(PointerButton::Primary)
+            && let Some((anchor, [a, b], mode)) = self.desk.ruler_origin
+            && let Some(pt) = bar.interact_pointer_pos()
+        {
+            let snap = |i| {
+                if self.desk.snap {
+                    ruler::snap(
+                        i,
+                        &d.snap.a,
+                        self.desk.snap_mode,
+                        major,
+                        minor,
+                        (span as f32 * 6. / body.width()).ceil() as usize,
+                    )
+                } else {
+                    i
+                }
+            };
+            let next = pos(pt.x);
+            if mode == 5 {
+                d.pos = snap(next);
+                if a == b {
+                    d.sel = [d.pos; 2];
+                }
+                u.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            } else if mode == 4 {
+                u.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                let start = (anchor as f64
+                    - (pt.x - u.input(|i| i.pointer.press_origin()).unwrap_or(pt).x) as f64
+                        * span as f64
+                        / body.width() as f64)
+                    .round()
+                    .clamp(0., (n - span) as f64) as usize;
+                d.view = [start, start + span];
+            } else {
+                d.sel = match mode {
+                    1 => [snap(next), b],
+                    2 => [a, snap(next)],
+                    3 => {
+                        u.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                        let start = snap((a + next).saturating_sub(anchor)).min(n - (b - a));
+                        [start, start + (b - a)]
+                    }
+                    _ => [snap(anchor), snap(next)],
+                };
+                d.sel.sort();
+                d.pos = d.sel[0];
+            }
+        }
+        if bar.drag_stopped() {
+            self.desk.ruler_origin = None;
+        }
+        if response.hovered() || bar.hovered() {
+            let (delta, ctrl) = u.input(|i| (i.smooth_scroll_delta.y, i.modifiers.command));
+            if delta.abs() > 0.01 {
+                let anchor = if o.at_head ^ ctrl {
+                    f(x(d.pos))
+                } else {
+                    u.ctx().pointer_hover_pos().map_or(0.5, |pt| f(pt.x))
+                };
+                zoom(d, (1. - o.zoom / 100.).powf(delta / 50.), anchor);
+            }
+        }
+        let sel = Rect::from_x_y_ranges(x(d.sel[0])..=x(d.sel[1]), timeline.y_range())
+            .intersect(timeline);
+        if sel.is_positive() {
+            p.rect_filled(sel.intersect(ruler), 0., Color32::from_rgb(43, 56, 52));
+            for c in 0..k {
+                if d.mask[c] {
+                    let ch = body.height() / k as f32;
+                    p.rect_filled(
+                        sel.intersect(rect(
+                            body.left(),
+                            body.top() + c as f32 * ch,
+                            body.width(),
+                            ch,
+                        )),
+                        0.,
+                        SEL,
+                    );
+                }
+            }
+        }
+        for j in (l.div_ceil(minor) * minor..h).step_by(minor) {
+            let xx = x(j).round();
+            let full = j % major == 0;
+            p.vline(
+                xx,
+                body.top() - if full { 8. } else { 4. }..=body.top(),
+                (1., QUIET),
+            );
+            if full {
+                p.vline(
+                    xx,
+                    body.y_range(),
+                    (1. / u.ctx().pixels_per_point(), WAVE_GRID),
+                );
+                let label = ruler::stamp(j, sr, major, self.desk.samples);
+                let half = label.len() as f32 * 3.2;
+                if xx - half > body.left() + 24. && xx + half < body.right() {
+                    text(
+                        u,
+                        rect(xx - 45., ruler.top(), 90., 24.),
+                        label,
+                        QUIET,
+                        10.,
+                        Align2::CENTER_CENTER,
+                        1,
+                    );
+                }
+            }
+        }
+        let units = rect(left + 8., ruler.top(), 32., 24.);
+        block(u, units, FIELD);
+        text(
+            u,
+            units,
+            if self.desk.samples { "smpl" } else { "hms" },
+            DIM,
+            10.,
+            Align2::CENTER_CENTER,
+            0,
+        );
+        if hit(u, units).clicked() {
+            self.desk.samples = !self.desk.samples;
+        }
+        if icon(u, r.right() - 74., ruler.top() + 2., "Snap", self.desk.snap).clicked() {
+            self.desk.snap = !self.desk.snap;
+        }
+        if icon(
+            u,
+            r.right() - 42.,
+            ruler.top() + 2.,
+            "Auto-scroll",
+            self.desk.follow,
+        )
+        .clicked()
+        {
+            self.desk.follow = !self.desk.follow;
+        }
+        let handles = [
+            (false, rect(body.left() + 4., body.top() + 4., 14., 14.)),
+            (true, rect(body.right() - 18., body.top() + 4., 14., 14.)),
+        ];
+        let mut fade = None;
+        let mut commit_fade = false;
+        if o.fades {
+            for (out, handle) in handles {
+                if (out && h != n) || (!out && l != 0) {
+                    continue;
+                }
+                let resp = u
+                    .interact(handle.expand(2.), Id::new(("fade", out)), Sense::drag())
+                    .on_hover_cursor(CursorIcon::ResizeHorizontal)
+                    .on_hover_text(if out { "Fade out" } else { "Fade in" });
+                if resp.drag_started() {
+                    let y = u.input(|i| i.pointer.press_origin()).unwrap_or(handle.center()).y;
+                    u.data_mut(|data| data.insert_temp(resp.id.with("origin"), y));
+                }
+                if resp.dragged() || resp.drag_stopped() {
+                    let origin = u.data(|data| data.get_temp::<f32>(resp.id.with("origin"))).unwrap_or(handle.center().y);
+                    self.player = None;
+                    if let Some(pt) = u.input(|i| i.pointer.latest_pos()) {
+                        let at = pos(pt.x);
+                        let (start, end) = if out { (at, n) } else { (0, at) };
+                        if end > start + 1 {
+                            fade = Some(Fade {
+                                start,
+                                end,
+                                out,
+                                curve: fade_bend(pt.y - origin),
+                                cosine: o.cosine,
+                            });
+                            commit_fade = resp.drag_stopped();
+                        }
+                    }
+                }
+            }
+        }
+        for c in 0..k {
+            let ch = body.height() / k as f32;
+            let top = body.top() + c as f32 * ch;
+            let mid = top + ch / 2.;
+            let right = body.right() + 2.;
+            let channel = rect(body.left(), top, body.width(), ch);
+            ruler::amplitude(u, channel, c, d, &mut self.zoom, &mut self.desk.amplitude);
+            draw_signal(
+                &p,
+                d,
+                c,
+                channel,
+                [l, h],
+                self.zoom,
+                false,
+                wave,
+                self.desk.gain,
+                fade,
+            );
+            if c > 0 {
+                u.painter().hline(
+                    left + 8. ..=r.right() - 8.,
+                    top,
+                    (1.5, Color32::from_rgb(94, 129, 117)),
+                );
+            }
+            if k == 2 {
+                let key = rect(right + 50., mid - 8., 20., 16.);
+                u.painter()
+                    .rect(key, 2., FIELD, (1., GRID), StrokeKind::Inside);
+                text(
+                    u,
+                    key,
+                    ["L", "R"][c],
+                    if d.mask[c] { INK } else { QUIET },
+                    11.,
+                    Align2::CENTER_CENTER,
+                    0,
+                );
+                if hit(u, key).clicked() {
+                    d.mask[c] = !d.mask[c];
+                    if !d.mask[1 - c] {
+                        d.mask[1 - c] = true;
+                    }
+                }
+            }
+        }
+        let mut move_marker = None;
+        let mut action = None;
+        for (index, m) in d.snap.a.marks.iter().enumerate() {
+            let mut at = m.start;
+            if at >= l && at <= h {
+                let response = u
+                    .interact(
+                        rect(x(at) - 7., top + 68., 15., 18.),
+                        Id::new(("marker-drag", self.idx, index)),
+                        Sense::click_and_drag(),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                response.context_menu(|ui| {
+                    for label in [
+                        "Rename marker",
+                        "Delete marker",
+                        if m.duration > 0 {
+                            "Convert to Point"
+                        } else {
+                            "Convert to Cue Range"
+                        },
+                    ] {
+                        if ui
+                            .add_enabled(
+                                label != "Convert to Cue Range" || at < n,
+                                Button::new(label),
+                            )
+                            .clicked()
+                        {
+                            action = Some((index, label));
+                            ui.close();
+                        }
+                    }
+                });
+                if response.dragged() {
+                    u.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                }
+                if response.dragged() || response.drag_stopped() {
+                    if let Some(pt) = u.input(|i| i.pointer.latest_pos()) {
+                        at = pos(pt.x).min(n - m.duration);
+                    }
+                    if response.drag_stopped() && at != m.start {
+                        move_marker = Some((index, at));
+                    }
+                }
+                if response.clicked() {
+                    d.pos = at;
+                    d.sel = [at, at + m.duration];
+                    self.player = None;
+                }
+                if m.duration > 0 {
+                    let end = x((at + m.duration).min(h));
+                    painter_range(u, x(at), end, top);
+                }
+            }
+            let i = &at;
+            let t = &m.name;
+            if *i >= l && *i <= h {
+                let xx = x(*i);
+                flag(u.painter(), xx, top + 70., QUIET);
+                txt(
+                    u,
+                    rect(xx + 9., top + 68., (r.right() - xx - 10.).min(120.), 18.),
+                    t,
+                    DIM,
+                );
+                if o.guides {
+                    p.extend(Shape::dashed_line(
+                        &[pos2(xx, ruler.top()), pos2(xx, body.bottom())],
+                        (1., QUIET),
+                        2.,
+                        3.,
+                    ));
+                }
+            }
+        }
+        if d.sel[0] < d.sel[1] {
+            for i in d.sel {
+                let edge = x(i);
+                p.vline(edge, ruler.y_range(), (2.5, DIM));
+                if (edge - x(d.pos)).abs() > 6.
+                    && self.player.as_ref().is_none_or(|p| p.origin != i)
+                {
+                    p.rect_filled(rect(edge - 2., ruler.top() + 1., 4., 6.), 0., DIM);
+                }
+            }
+            let selected = sel.intersect(ruler);
+            if selected.width() > 32. {
+                let mut cx = selected.center().x;
+                if (cx - x(d.pos)).abs() < 14. {
+                    cx += 12.;
+                }
+                let handle = rect(cx - 9., ruler.bottom() - 13., 18., 12.);
+                p.rect_filled(handle, 1., RAISED);
+                for dx in [-4., -1., 2.] {
+                    p.rect_filled(rect(cx + dx, ruler.bottom() - 11., 1.5, 8.), 0., DIM);
+                }
+                if bar.hovered()
+                    && u.input(|i| i.pointer.hover_pos().is_some_and(|pt| handle.contains(pt)))
+                {
+                    u.ctx().set_cursor_icon(CursorIcon::Grab);
+                }
+            }
+        }
+        if span < n {
+            for row in 0..2 {
+                for i in 0..8 {
+                    p.rect_filled(
+                        rect(
+                            pan.left() + 4. + i as f32 * 3.,
+                            pan.top() + row as f32 * 3.,
+                            1.5,
+                            1.5,
+                        ),
+                        0.,
+                        DIM,
+                    );
+                }
+            }
+        }
+        if let Some(player) = &self.player
+            && (l..h).contains(&player.origin)
+        {
+            let origin = x(player.origin);
+            flag(&p, origin, body.top() - 15., YELLOW.gamma_multiply(0.48));
+            p.extend(Shape::dashed_line(
+                &[pos2(origin, body.top()), pos2(origin, body.bottom())],
+                (1., RED.gamma_multiply(0.68)),
+                3.,
+                3.,
+            ));
+        }
+        let xx = x(d.pos);
+        p.vline(xx, body.y_range(), (1., RED));
+        flag(&p, xx, body.top() - 15., YELLOW);
+        if let Some((index, label)) = action {
+            self.marker_action(index, label);
+            return;
+        }
+        if let Some((index, at)) = move_marker {
+            let mut next = d.snap.clone();
+            let duration = next.a.marks[index].duration;
+            next.a.marks[index].start = at;
+            next.a.marks.sort_by_key(|m| m.start);
+            d.change_markers(next);
+            d.pos = at;
+            d.sel = [at, at + duration];
+            self.changed();
+            return;
+        }
+        if let Some(f) = fade {
+            for c in 0..k {
+                if !d.mask[c] {
+                    continue;
+                }
+                let height = body.height() / k as f32;
+                let mid = body.top() + height * (c as f32 + 0.5);
+                {
+                    let points = (0..=80)
+                        .map(|j| {
+                            let i = f.start + (f.end - f.start - 1) * j / 80;
+                            pos2(x(i), mid - (height * 0.5 - 2.) * f.gain(i))
+                        })
+                        .collect();
+                    p.add(Shape::line(points, (1.5, YELLOW)));
+                }
+            }
+            if commit_fade {
+                if let Err(e) = d.apply_fade(f) {
+                    self.status = e.to_string();
+                    return;
+                }
+                self.changed();
+                return;
+            }
+        }
+        if o.fades {
+            for (out, handle) in handles {
+                if (out && h != n) || (!out && l != 0) {
+                    continue;
+                }
+                p.rect(handle, 1., FIELD, (1., DIM), StrokeKind::Inside);
+                let a = handle.shrink(2.);
+                p.add(Shape::convex_polygon(
+                    if out {
+                        vec![a.left_top(), a.right_top(), a.right_bottom()]
+                    } else {
+                        vec![a.left_top(), a.right_top(), a.left_bottom()]
+                    },
+                    DIM,
+                    Stroke::NONE,
+                ));
+            }
+        }
+        if !o.show_hud
+            || o.ranges_only && d.sel[0] == d.sel[1]
+            || body.height() < 31.
+            || body.width() < 155.
+        {
+            return;
+        }
+        let hud = rect(
+            (left + 290. + self.desk.hud.x).clamp(body.left(), body.right() - 106.),
+            (body.top() + 10. + self.desk.hud.y).clamp(body.top(), body.bottom() - 26.),
+            106.,
+            26.,
+        );
+        u.painter().rect(
+            hud,
+            2.,
+            Color32::from_rgba_unmultiplied(33, 35, 36, 235),
+            (1., GRID),
+            StrokeKind::Inside,
+        );
+        let grip = rect(hud.left(), hud.top(), 10., 26.);
+        fill(u, grip, RAISED);
+        for j in 0..3 {
+            block(
+                u,
+                rect(grip.left() + 4., grip.top() + 8. + j as f32 * 4., 2., 2.),
+                QUIET,
+            );
+        }
+        let mover = u
+            .interact(grip, Id::new("gain-grip"), Sense::drag())
+            .on_hover_cursor(CursorIcon::Grab);
+        if mover.dragged() && !mover.drag_started() {
+            u.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            self.desk.hud += mover.drag_delta();
+        }
+        for j in 0..5 {
+            let h = 3. + j as f32 * 2.;
+            block(
+                u,
+                rect(
+                    hud.left() + 13. + j as f32 * 2.6,
+                    hud.top() + 18. - h,
+                    1.6,
+                    h,
+                ),
+                DIM,
+            );
+        }
+        let center = hud.left_center() + vec2(39., 0.);
+        u.painter().circle_stroke(center, 8., (1.4, DIM));
+        let dir = Vec2::angled(self.desk.gain * 0.09 - std::f32::consts::FRAC_PI_2);
+        u.painter()
+            .line_segment([center + dir * 2., center + dir * 8.], (1.5, INK));
+        let mut value = self.desk.gain;
+        let edited = numeric(
+            u,
+            rect(hud.left() + 50., hud.top() + 2., 54., 22.),
+            DragValue::new(&mut value)
+                .range(-90.0..=36.)
+                .speed(0.1)
+                .suffix(" dB")
+                .custom_formatter(|v, _| format!("{v:+.1}")),
+        );
+        if edited.changed() {
+            self.desk.gain = value;
+        }
+        let gain = u
+            .interact(
+                rect(hud.left() + 10., hud.top(), 40., 26.),
+                Id::new("gain-hud"),
+                Sense::drag(),
+            )
+            .on_hover_cursor(CursorIcon::ResizeHorizontal);
+        if gain.dragged() && !gain.drag_started() {
+            self.desk.gain = (self.desk.gain + gain.drag_delta().x * 0.1).clamp(-90., 36.);
+        }
+        if gain.drag_stopped() || edited.drag_stopped() || edited.changed() && !edited.dragged() {
+            self.value = self.desk.gain;
+            self.desk.gain = 0.;
+            *cmd = "Do Gain".into();
+        }
+    }
+}
+
+pub(super) fn follow(view: &mut [usize; 2], n: usize, pos: usize, center: bool) {
+    let len = view[1] - view[0];
+    let margin = len / 10;
+    if center || pos >= view[1] - margin || pos < view[0] {
+        let start = pos
+            .saturating_sub(if center { len / 2 } else { margin })
+            .min(n - len);
+        *view = [start, start + len];
+    }
+}
+
+fn painter_range(u: &Ui, a: f32, b: f32, top: f32) {
+    block(u, rect(a, top + 83., b - a, 2.), M);
+    flag(u.painter(), b, top + 70., DIM);
+}
+
+// La duración sigue el eje horizontal. El eje vertical pierde sensibilidad
+// de forma logarítmica y mantiene simetría entre ambas direcciones.
+pub(super) fn fade_bend(dy: f32) -> f32 {
+    let bend = 1. + (dy.abs() / 170.).ln_1p();
+    if dy < 0. { bend.recip() } else { bend }
+}

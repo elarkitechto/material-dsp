@@ -1,0 +1,10 @@
+/target/
+/apps/menta/Menta/
+/apps/menta/build-number.txt.lock
+*.pdb
+.env
+.env.*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

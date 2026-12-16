@@ -1,0 +1,41 @@
+[package]
+name="menta"
+version="0.1.0"
+edition="2024"
+[dependencies]
+audio-engine = { path = "../../crates/audio-engine", features = ["offline", "metering"] }
+eframe={version="0.34.3",default-features=false,features=["glow","default_fonts","__screenshot"]}
+rfd="0.17"
+cpal={path="../../vendor/cpal"}
+plughost="=0.3.3"
+anyhow="1"
+serde={version="1",features=["derive"]}
+serde_json="1"
+tempfile="3"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+memmap2="0.9.12"
+bytemuck="1"
+rustfft="6"
+libloading = "0.9.1"
+id3 = { version = "1", default-features = false }
+symphonia = { version = "0.5.5", default-features = false, features = ["mp3", "flac"] }
+libflac-sys = { version = "0.3.4", default-features = false, features = ["build-flac"] }
+[dependencies.plughost-helper]
+path="../../vendor/plughost-helper"
+version='=0.3.3'
+
+[dependencies.kurbo]
+version='0.13'
+
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+cpal={path="../../vendor/cpal",features=["asio"]}
+sha2 = "0.10"
+[target.'cfg(target_os="linux")'.dependencies]
+eframe={version="0.34.3",default-features=false,features=["wayland","x11"]}
+
+[build-dependencies]
+image={version="0.25.10",default-features=false,features=["png"]}

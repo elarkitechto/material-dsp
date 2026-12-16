@@ -1,0 +1,7 @@
+LAME 3.100, https://lame.sourceforge.io/
+Dynamic encoder distributed separately under the GNU Library General Public License v2.
+See LAME-LICENSE.txt. Upstream source archive and conda-forge build recipe with patches included.
+Unmodified Windows x64 library from
+https://conda.anaconda.org/conda-forge/win-64/lame-3.100-hcfcfb64_1003.tar.bz2
+Package SHA256 824988A396B97BB9138823A1B3AABD8326E06DA5834B3011253D72BB45FD3A88
+Source SHA256 DDFE36CAB873794038AE2C1210557AD34857A4B6BDC515785D1DA9E175B1DA1E

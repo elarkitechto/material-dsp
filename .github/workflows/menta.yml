@@ -1,0 +1,64 @@
+name: Menta
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+env:
+  CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustc --version
+          if ((rustc -vV) -notcontains 'host: x86_64-pc-windows-msvc') { throw 'Rust x64 MSVC' }
+          cmake --version
+          $llvm = "$env:ProgramFiles\LLVM\bin"
+          if (!(Test-Path "$llvm\libclang.dll")) { choco install llvm -y --no-progress }
+          if (!(Test-Path "$llvm\libclang.dll")) { throw 'Missing libclang' }
+          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+          ./apps/menta/setup-asio.ps1
+          "CL=$env:CL" >> $env:GITHUB_ENV
+          "BINDGEN_EXTRA_CLANG_ARGS=$env:BINDGEN_EXTRA_CLANG_ARGS" >> $env:GITHUB_ENV
+          "CPAL_ASIO_DIR=$env:CPAL_ASIO_DIR" >> $env:GITHUB_ENV
+      - name: Test and build
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:MENTA_FFMPEG = "$env:RUNNER_TEMP\disabled.exe"
+          cargo test --locked -p audio-engine --no-default-features
+          cargo test --locked -p audio-engine --all-features
+          cargo test --locked -p menta --release
+          cargo build --locked -p menta --release
+          if ((Get-Item target/release/menta.exe).VersionInfo.FileBuildPart -ne 0) { throw 'Invalid development version' }
+          git diff --exit-code HEAD -- Cargo.lock apps/menta/build-number.txt
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Apple Silicon
+        run: |
+          rustc --version
+          rustc -vV | grep -Fx 'host: aarch64-apple-darwin'
+          xcrun --find clang
+          command -v cmake || brew install cmake
+          brew install lame
+          test -f /opt/homebrew/opt/lame/lib/libmp3lame.dylib
+      - name: Check local package
+        run: |
+          cargo test --locked -p audio-engine --no-default-features
+          cargo test --locked -p audio-engine --all-features
+          bash apps/menta/build-macos.sh
+          ditto -x -k apps/menta/Menta/Menta-macOS.zip "$RUNNER_TEMP/check"
+          app="$RUNNER_TEMP/check/Menta.app"
+          codesign --verify --strict "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 0.1.0
+          git diff --exit-code HEAD -- Cargo.lock apps/menta/build-number.txt

@@ -1,0 +1,15 @@
+[package]
+name = "audio-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+offline = ["dep:anyhow", "dep:rubato", "dep:fastrand"]
+metering = ["dep:anyhow", "dep:ebur128"]
+
+[dependencies]
+anyhow = { version = "1", optional = true }
+rubato = { version = "0.16.2", optional = true }
+fastrand = { version = "2", optional = true }
+ebur128 = { version = "0.1", optional = true }
