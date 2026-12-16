@@ -1,6 +1,6 @@
 # Material DSP
 
-I’m Genaro Ochoa, a composer, sound designer, educator and multimedia producer. I develop these tools at [Genaro Ochoa Labs](https://labs.genaroochoa.com) for work I do myself, from checking a stereo mix to preparing multiple delivery formats.
+I’m Genaro Ochoa, a composer, sound designer, educator and multimedia producer. I develop these tools for work I do myself, from checking a stereo mix to preparing multiple delivery formats.
 
 [**Menta**](apps/menta/) is the first application in this repository. It is a waveform editor in active development. Start with its [build guide](apps/menta/docs/building.md) or explore the [audio engine](crates/audio-engine/).
 
