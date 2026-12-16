@@ -1,5 +1,7 @@
 # Marfil Player
 
+![Marfil Player with its notation display and keyboard](docs/screenshots/player.png)
+
 Marfil Player is a desktop app with one instrument slot. Select **Load Instrument…** or press **Cmd+I / Ctrl+I** to open the Instrument Browser. Select a loaded instrument’s name to open its editor. The arrow lists enabled instruments. Double-click it to open the full browser.
 
 The Instrument Browser opens with the most recent catalog. Select **Scan** to find VST3 plug-ins in system and additional folders, or Audio Units on macOS. **Stop Scan** keeps the results found so far. **Scan issues** lists paths and failures. The catalog groups duplicate instrument identifiers by format and checks MIDI input and audio output when the VST3 category is ambiguous.

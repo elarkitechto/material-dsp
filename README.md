@@ -1,19 +1,33 @@
 # Material DSP
 
-I’m Genaro Ochoa, a composer, sound designer, educator and multimedia producer. I develop these tools for work I do myself, from checking a stereo mix to preparing multiple delivery formats.
+Material DSP is a collection of open-source audio applications for making, editing, and preparing sound. I’m Genaro Ochoa, a composer, sound designer, educator, and multimedia producer. I build these tools for the work I do and share their development here.
 
-[**Menta**](apps/menta/) is the first application in this repository. It is a waveform editor in active development. Start with its [build guide](apps/menta/docs/building.md) or explore the [audio engine](crates/audio-engine/).
+## Applications
 
-## How the applications fit together
+### Marfil Player
 
-[Marfil Player](apps/marfil-player/) is a standalone instrument player with one VSTi slot. It established the visual and technical direction.
+A standalone player for a single virtual instrument, with MIDI controls, notation, chord detection, sessions, and a metronome. It hosts VST3 instruments and Audio Units on macOS. The application is functional and can be built from source.
 
-Menta puts processing, metering and playback to work in a single waveform editor. **Matista** is planned for live shows and installations, where cues need coordinated media playback and routing. Its audio scope includes effects and excludes instrument hosting. **Mezcal** is a planned workstation for composition, production and audiovisual scoring. Each application should be useful on its own and reuse proven components where their requirements overlap.
+![Marfil Player with its notation display and keyboard](apps/marfil-player/docs/screenshots/player.png)
 
-A longer-term goal is a documented command line, possibly complemented by MCP, through which external agents can inspect state, evaluate processing and make reversible edits without an embedded language model. No stable automation interface is available yet.
+[Explore Marfil Player and build instructions](apps/marfil-player/)
 
-## Development
+### Menta
 
-The goal is freely available open-source software supported through voluntary donations. Menta and Marfil Player are licensed under [AGPL-3.0-only](LICENSE). The independent [audio engine](crates/audio-engine/LICENSE) is licensed under MIT to support reuse. [Third-party terms](docs/third-party.md) apply to their respective components.
+A waveform editor for editing, processing, analysis, and preparing audio deliveries. Menta is in active development and has known limitations.
 
-See [workspace design](docs/architecture.md), [contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md).
+![Menta editing a synthetic stereo recording](apps/menta/docs/screenshots/editor.png)
+
+[Explore Menta](apps/menta/) · [Build from source](apps/menta/docs/building.md) · [Current limitations](apps/menta/docs/limitations.md)
+
+## In development
+
+Matista is planned for multimedia show control, and Mezcal for music composition and production. Both are future projects. Applications are intended to remain independently useful and share technology where it makes sense.
+
+A longer-term goal is a documented command line, possibly complemented by MCP, through which external agents can inspect state and make reversible edits. There is no stable automation interface yet.
+
+## Develop and contribute
+
+The applications have independent build instructions and dependencies. Start with [Marfil Player](apps/marfil-player/), [Menta](apps/menta/docs/building.md), or the shared [audio engine](crates/audio-engine/). See the [contributing guide](CONTRIBUTING.md), [workspace design](docs/architecture.md), and [security reporting](SECURITY.md).
+
+Menta and Marfil Player are licensed under [AGPL-3.0-only](LICENSE). The audio engine is available under the [MIT licence](crates/audio-engine/LICENSE). [Third-party terms](docs/third-party.md) apply to their respective components.

@@ -1,0 +1,21 @@
+name: Marfil Player
+on:
+  push:
+    paths: ["apps/marfil-player/**", ".github/workflows/marfil-player.yml"]
+  pull_request:
+    paths: ["apps/marfil-player/**", ".github/workflows/marfil-player.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: apps/marfil-player
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test
+        run: cargo test --locked
