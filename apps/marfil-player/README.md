@@ -15,3 +15,7 @@ The **Player** view shows notation, detected chords and inversions, MIDI key tra
 - Windows x64 with Rust, CMake, and Visual Studio Build Tools with C++. Run `./build-windows.ps1`. The build is in `dist/windows-x64`. Keep the executable and native host library together.
 - macOS with Rust, CMake, and Xcode command-line tools. Run `sh ./build-macos.sh`. The app is in `dist/Marfil Player.app` and targets the build machine’s architecture.
 - Run the tests with `cargo test --locked`.
+
+## License
+
+Marfil Player source is licensed under the GNU Affero General Public License, version 3. See [LICENSE](LICENSE). Third-party components retain their own licenses and notices, including JUCE, the VST3 SDK and ASIO. See [third-party terms](../../docs/third-party.md). Release builds must include the applicable notices and provide corresponding source for the exact release.

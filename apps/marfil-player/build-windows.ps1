@@ -33,3 +33,4 @@ Copy-Item (Join-Path $project 'src/assets/streamline/Material-Symbols-LICENSE.tx
 
 Copy-Item (Join-Path $project 'src/assets/Barlow-OFL.txt') (Join-Path $dist 'Barlow-OFL.txt')
 Copy-Item (Join-Path $project 'src/assets/Bravura-LICENSE.txt') (Join-Path $dist 'Bravura-LICENSE.txt')
+Copy-Item (Join-Path $project 'LICENSE') (Join-Path $dist 'LICENSE.txt')

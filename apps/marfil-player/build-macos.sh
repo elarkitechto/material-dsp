@@ -15,6 +15,7 @@ cp "$project/src/assets/marfil.icns" "$app/Resources/Marfil.icns"
 cp "$project/src/assets/streamline/Material-Symbols-LICENSE.txt" "$app/Resources/Material-Symbols-LICENSE.txt"
 cp "$project/src/assets/Barlow-OFL.txt" "$app/Resources/Barlow-OFL.txt"
 cp "$project/src/assets/Bravura-LICENSE.txt" "$app/Resources/Bravura-LICENSE.txt"
+cp "$project/LICENSE" "$app/Resources/LICENSE.txt"
 cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
