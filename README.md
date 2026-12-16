@@ -14,6 +14,6 @@ A longer-term goal is a documented command line, possibly complemented by MCP, t
 
 ## Development
 
-The goal is freely available open-source software supported through voluntary donations. The project license is pending. [Third-party terms](docs/third-party.md) apply to the respective components.
+The goal is freely available open-source software supported through voluntary donations. Menta and Marfil Player are licensed under [AGPL-3.0-only](LICENSE). The independent [audio engine](crates/audio-engine/LICENSE) is licensed under MIT to support reuse. [Third-party terms](docs/third-party.md) apply to their respective components.
 
 See [workspace design](docs/architecture.md), [contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md).

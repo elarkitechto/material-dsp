@@ -2,6 +2,7 @@
 name="menta"
 version="0.1.0"
 edition="2024"
+license="AGPL-3.0-only"
 [dependencies]
 audio-engine = { path = "../../crates/audio-engine", features = ["offline", "metering"] }
 eframe={version="0.34.3",default-features=false,features=["glow","default_fonts","__screenshot"]}

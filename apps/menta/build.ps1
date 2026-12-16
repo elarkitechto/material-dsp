@@ -64,12 +64,17 @@ try {
         # Deploy the optional encoder only after all executable locks are held.
         $support = @('LAME-LICENSE.txt','LAME-NOTICE.txt','RECIPE-LICENSE.txt','lame-3.100.tar.gz','lame-recipe.tar.gz','libmp3lame.dll') |
             ForEach-Object { Join-Path $codecDir $_ }
+        $support += Join-Path $PSScriptRoot '../../LICENSE'
         foreach ($notice in @('id3-LICENSE.txt','FLAC-LICENSE.txt','libflac-sys-LICENSE.txt','MPL-2.0.txt','Symphonia-0.5.5-menta1.zip')) {
             $support += Join-Path $PSScriptRoot "assets/$notice"
         }
         # Program Files permits updating the existing EXE only. It uses the verified local DLL.
         New-Item -ItemType Directory -Force -Path $local | Out-Null
         foreach ($dir in @($bin, $local)) {
+            $engineLicense = Join-Path $PSScriptRoot '../../crates/audio-engine/LICENSE'
+            $engineNotice = Join-Path $dir 'audio-engine-LICENSE.txt'
+            if (!(Test-Path -LiteralPath $engineNotice)) { [IO.File]::Copy($engineLicense, $engineNotice, $false) }
+            if ((Get-FileHash -LiteralPath $engineNotice).Hash -ne (Get-FileHash -LiteralPath $engineLicense).Hash) { throw "Unexpected existing component: $engineNotice" }
             foreach ($src in $support) {
                 $dst = Join-Path $dir (Split-Path -Leaf $src)
                 $expected = (Get-FileHash -LiteralPath $src).Hash

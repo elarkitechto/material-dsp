@@ -31,6 +31,8 @@ app="$tmp/Menta.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$tmp/Menta.iconset"
 cp "$CARGO_TARGET_DIR/release/menta" "$contents/MacOS/Menta"
+cp ../../LICENSE "$contents/Resources/LICENSE.txt"
+cp ../../crates/audio-engine/LICENSE "$contents/Resources/audio-engine-LICENSE.txt"
 cp ../../vendor/cpal/LICENSE "$contents/Resources/CPAL-LICENSE.txt"
 for license in LICENSE-APACHE LICENSE-MIT; do
     cp "../../vendor/plughost-helper/$license" "$contents/Resources/plughost-helper-$license.txt"
