@@ -30,3 +30,6 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Copy-Item (Join-Path $env:CARGO_TARGET_DIR 'release/marfil-player.exe') $dist
 Copy-Item (Join-Path $project 'src/assets/streamline/Material-Symbols-LICENSE.txt') (Join-Path $dist 'Material-Symbols-LICENSE.txt')
+
+Copy-Item (Join-Path $project 'src/assets/Barlow-OFL.txt') (Join-Path $dist 'Barlow-OFL.txt')
+Copy-Item (Join-Path $project 'src/assets/Bravura-LICENSE.txt') (Join-Path $dist 'Bravura-LICENSE.txt')

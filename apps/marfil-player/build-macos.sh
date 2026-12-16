@@ -13,6 +13,8 @@ cmake --install "$build_root/native" --config Release --component MarfilRuntime 
 cp "$CARGO_TARGET_DIR/release/marfil-player" "$app/MacOS/Marfil Player"
 cp "$project/src/assets/marfil.icns" "$app/Resources/Marfil.icns"
 cp "$project/src/assets/streamline/Material-Symbols-LICENSE.txt" "$app/Resources/Material-Symbols-LICENSE.txt"
+cp "$project/src/assets/Barlow-OFL.txt" "$app/Resources/Barlow-OFL.txt"
+cp "$project/src/assets/Bravura-LICENSE.txt" "$app/Resources/Bravura-LICENSE.txt"
 cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
