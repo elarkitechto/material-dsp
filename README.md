@@ -8,7 +8,7 @@ Material DSP is a collection of open-source audio applications for making, editi
 
 A standalone player for a single virtual instrument, with MIDI controls, notation, chord detection, sessions, and a metronome. It hosts VST3 instruments and Audio Units on macOS. The application is functional and can be built from source.
 
-![Marfil Player with its notation display and keyboard](apps/marfil-player/docs/screenshots/player.png)
+![Marfil Player with its notation display and keyboard](apps/marfil-player/docs/screenshots/player.jpg)
 
 [Explore Marfil Player and build instructions](apps/marfil-player/)
 

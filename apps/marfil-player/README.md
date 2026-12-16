@@ -1,6 +1,6 @@
 # Marfil Player
 
-![Marfil Player with its notation display and keyboard](docs/screenshots/player.png)
+![Marfil Player with its notation display and keyboard](docs/screenshots/player.jpg)
 
 Marfil Player is a desktop app with one instrument slot. Select **Load Instrument…** or press **Cmd+I / Ctrl+I** to open the Instrument Browser. Select a loaded instrument’s name to open its editor. The arrow lists enabled instruments. Double-click it to open the full browser.
 
