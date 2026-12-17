@@ -16,7 +16,7 @@ pub fn classes() -> Vec<String> {
     ids.push("MME".into());
     ids
 }
-fn host(api: &str) -> Result<Host> {
+pub(crate) fn host(api: &str) -> Result<Host> {
     let id = available_hosts()
         .into_iter()
         .find(|id| id.name() == api)
@@ -129,12 +129,13 @@ pub struct Output {
     mme: usize,
     cfg: StreamConfig,
     format: SampleFormat,
-    pair: usize,
+    route: [usize;2],
 }
 pub type Running = Box<dyn std::any::Any>;
 impl Output {
     pub fn new(o: &Options) -> Result<Self> {
-        let pair = o.pair;
+        let pair=o.pair;
+        let route=[pair,o.right_output.unwrap_or(pair+1)];
         #[cfg(windows)]
         if o.api == "MME" {
             let id = mme::mme_devices()
@@ -148,7 +149,7 @@ impl Output {
                 o.rate
             };
             ensure!(
-                pair == 0 && mme::mme_supports_rate(id, rate),
+                route.iter().all(|&c|c<2) && route[0]!=route[1] && mme::mme_supports_rate(id, rate),
                 "Unsupported MME output or sample rate"
             );
             return Ok(Self {
@@ -164,18 +165,18 @@ impl Output {
                     }),
                 },
                 format: SampleFormat::I16,
-                pair,
+                route,
             });
         }
         let dev = device(o)?;
         let supported = dev.default_output_config()?;
         let mut cfg = supported.config();
         ensure!(
-            pair == 0 || pair + 2 <= cfg.channels as usize,
+            route[0]!=route[1] && (cfg.channels==1 && pair==0 || route.iter().all(|&c|c<cfg.channels as usize)),
             "Output pair unavailable"
         );
         if o.api == "ASIO" {
-            cfg.channels = cfg.channels.min((pair + 2) as u16);
+            cfg.channels = cfg.channels.min((route[0].max(route[1])+1) as u16);
         }
         if o.rate != 0 {
             cfg.sample_rate = o.rate;
@@ -198,7 +199,7 @@ impl Output {
             mme: 0,
             cfg,
             format: supported.sample_format(),
-            pair,
+            route,
         })
     }
     pub fn queued_frames(&self) -> usize {
@@ -218,7 +219,7 @@ impl Output {
     pub fn run(self, mut sample: impl FnMut() -> [f32; 2] + Send + 'static) -> Result<Running> {
         if let Some(dev) = self.device {
             let ch = self.cfg.channels as usize;
-            let pair = self.pair;
+            let route=self.route;
             macro_rules! start {
                 ($t:ty) => {
                     dev.build_output_stream(
@@ -230,7 +231,7 @@ impl Output {
                                     frame.fill(<$t>::EQUILIBRIUM);
                                 }
                                 for c in 0..ch.min(2) {
-                                    frame[pair + c] = <$t>::from_sample(stereo[c].clamp(-1., 1.));
+                                    frame[route[c]] = <$t>::from_sample(stereo[c].clamp(-1., 1.));
                                 }
                             }
                         },
@@ -265,7 +266,7 @@ impl Output {
                         for frame in out.chunks_exact_mut(2) {
                             let v = sample();
                             for c in 0..2 {
-                                frame[c] = i16::from_sample(v[c].clamp(-1., 1.));
+                                frame[self.route[c]] = i16::from_sample(v[c].clamp(-1., 1.));
                             }
                         }
                     },

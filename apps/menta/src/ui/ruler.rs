@@ -128,6 +128,7 @@ pub(super) fn snap(
 }
 pub(super) fn snapping(u: &mut Ui, desk: &mut Desk) {
     u.menu_button("Snapping", |p| {
+        super::chrome::menu_style(p);
         p.checkbox(&mut desk.snap, "Enabled");
         for (i, t) in [
             "Snap to Markers",
@@ -148,12 +149,14 @@ pub(super) fn snapping(u: &mut Ui, desk: &mut Desk) {
 }
 pub(super) fn time_menu(u: &mut Ui, desk: &mut Desk, cmd: &mut String, enabled: bool) {
     u.menu_button("Time Display", |p| {
+        super::chrome::menu_style(p);
         p.selectable_value(&mut desk.samples, false, "Decimal (mm:ss.ddd)");
         p.selectable_value(&mut desk.samples, true, "Samples");
     });
     snapping(u, desk);
     u.add_enabled_ui(enabled, |u| {
         u.menu_button("Zooming", |p| {
+        super::chrome::menu_style(p);
             for t in [
                 "Zoom in",
                 "Zoom out",

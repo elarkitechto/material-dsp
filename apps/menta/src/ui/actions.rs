@@ -102,20 +102,26 @@ impl App {
             "Record" => {
                 self.player = None;
                 self.audition = None;
-                match crate::capture::Capture::start() {
-                    Ok(c) => {
-                        d.capture = Some(c);
-                        self.popup = "Recording".into();
+                self.name = format!("Untitled {}", self.docs.len() + 1);
+                d.new_rate = 48000;
+                d.new_channels = 1;
+                d.record_bits = 24;
+                d.record_at=None;
+                if let Some(doc)=self.docs.get(self.idx){
+                    d.new_rate=doc.snap.a.sr;
+                    d.new_channels=doc.snap.a.ch;
+                    d.record_bits=32;
+                    self.name=doc.name();
+                    let o=&self.prefs.options;
+                    match crate::capture::Capture::start(&o.api,&o.input,o.input_map,d.new_channels){
+                        Ok(c)=>{d.record_at=Some(doc.pos);d.capture=Some(c);d.freq=false;}
+                        Err(e)=>{self.report=e.to_string();self.popup="Operation failed".into();}
                     }
-                    Err(e) => {
-                        self.report = e.to_string();
-                        self.popup = "Operation failed".into();
-                    }
-                }
+                }else{self.popup="Record Audio File".into();}
             }
             "New Audio File" | "Generate Tones" => {
                 d.new_rate = 48000;
-                d.new_channels = 2;
+                d.new_channels = 2; d.record_bits=24;
                 d.seconds = 1.;
                 d.tone = 440.;
                 self.name = format!("Untitled-{}", self.docs.len() + 1);
@@ -125,7 +131,7 @@ impl App {
                 d.find = true;
             }
             "Preferences" => {
-                d.draft = self.prefs.options.clone();
+                d.inputs=None; d.draft = self.prefs.options.clone();
                 d.cache_info = None;
                 d.ram = None;
                 d.cache_error.clear();
@@ -256,6 +262,29 @@ impl App {
     pub(super) fn extra_dialog(&mut self, u: &mut Ui, title: &str) -> bool {
         let mut close = false;
         match title {
+            "Record Audio File" => {
+                let d = &mut self.desk;
+                format_form(u,d,&mut self.name,false);
+                let (ok, cancel) = export::form_pair(
+                    u,
+                    "OK",
+                    !self.name.trim().is_empty() && !self.name.contains(['/', '\\', ':']),
+                    true,
+                );
+                close = cancel;
+                if ok {
+                    let o=&self.prefs.options; match crate::capture::Capture::start(&o.api,&o.input,o.input_map,d.new_channels) {
+                        Ok(c) => {
+                            d.capture = Some(c);
+                            close = true;
+                        }
+                        Err(e) => {
+                            self.report = e.to_string();
+                            self.popup = "Operation failed".into();
+                        }
+                    }
+                }
+            }
             "Rename marker" => {
                 u.label("Marker name");
                 u.add(singleline(&mut self.name));
@@ -268,27 +297,7 @@ impl App {
             }
             "New Audio File" | "Generate Tones" => {
                 let d = &mut self.desk;
-                u.label("Name");
-                u.add(singleline(&mut self.name));
-                u.horizontal(|u| {
-                    u.label("Sample Rate");
-                    u.add(
-                        DragValue::new(&mut d.new_rate)
-                            .range(8000..=192000)
-                            .suffix(" Hz"),
-                    );
-                    u.selectable_value(&mut d.new_channels, 1, "Mono");
-                    u.selectable_value(&mut d.new_channels, 2, "Stereo");
-                });
-                u.horizontal(|u| {
-                    u.label("Duration");
-                    u.add(
-                        DragValue::new(&mut d.seconds)
-                            .speed(0.01)
-                            .range(0.01..=60.)
-                            .suffix(" s"),
-                    );
-                });
+                format_form(u,d,&mut self.name,true);
                 let tone = title == "Generate Tones";
                 if tone {
                     u.horizontal(|u| {
@@ -319,13 +328,14 @@ impl App {
                             })
                             .collect(),
                     );
+                    let depth=d.record_bits;
                     self.add_take(
                         format!("{name}.wav"),
                         Audio {
                             sr,
                             ch,
                             x,
-                            format: "32-bit float".into(),
+                            format: match depth {16=>"pcm_s16le",24=>"pcm_s24le",_=>"pcm_f32le"}.into(),
                             ..Default::default()
                         },
                     );
@@ -622,6 +632,7 @@ impl App {
             }
             _ => {}
         }
+        if matches!(title,"New Audio File"|"Generate Tones"|"Record Audio File"){return close;}
         u.separator();
         close || export::form_single(u, "Cancel", false)
     }
@@ -679,21 +690,24 @@ pub(super) fn standard(paths: &mut Vec<PathBuf>) {
 
 impl App {
     pub(super) fn about(&mut self, u: &mut Ui) {
-        let r = Rect::from_center_size(u.max_rect().center(), vec2(408., 278.));
-        let close = export::panel(u, r, "About Menta");
-        let mut body = child(u, r.shrink(16.).with_min_y(r.top()+48.), "about");
-        body.vertical_centered(|ui| {
-            ui.label(RichText::new("Menta").size(36.).color(M).strong());
-            ui.monospace(concat!("Menta ",env!("MENTA_VERSION")," · ",env!("MENTA_DATE")));
-            ui.add_space(12.);
-            ui.label("Designed and developed by Genaro Ochoa");
-            ui.hyperlink_to("labs.genaroochoa.com", "https://labs.genaroochoa.com");
-            ui.label(RichText::new("© 2026 Genaro Ochoa").color(QUIET));
-            ui.add_space(8.);
-            ui.small("Rust · egui · plughost · Symphonia · FLAC · LAME");
-        });
-        let row = export::Actions::new(u, &["OK"]);
-        if primary(u,row.at(r,0),"OK").clicked() || close {self.popup.clear();}
+        let panel = about_panel::Panel {
+            name: "Menta",
+            title_font: FontFamily::Name("Semi".into()),
+            version: concat!("Version ", env!("MENTA_VERSION"), " · ", env!("MENTA_DATE")),
+            description: "Audio Editor",
+            back_label: "← Back",
+            colors: [PANEL, INK, M],
+            icons: ("Lucide icons", "https://lucide.dev/"),
+            notices: &[
+                "Audio recording and playback use CPAL (Apache 2.0). Plug-in hosting uses plughost (MIT or Apache 2.0).",
+                "Decoding uses Symphonia, including a modified MP3 decoder (MPL 2.0). FLAC © 2000–2009 Josh Coalson and © 2011–2025 Xiph.Org Foundation. MP3 encoding uses LAME (LGPL).",
+                "Icons by Lucide contributors, including Feather by Cole Bemis (ISC and MIT). Inter by the Inter Project Authors and IBM Plex Mono by IBM are licensed under the SIL Open Font License.",
+            ],
+        };
+        match panel.show(u, u.max_rect().center(), 1., None) {
+            about_panel::Action::Close => self.popup.clear(),
+            about_panel::Action::None => {}
+        }
     }
     pub(super) fn message(&mut self, u: &mut Ui, cmd: &mut String) {
         let mut details = String::new();
@@ -752,6 +766,7 @@ impl App {
             match action {
                 "Replace files" => *cmd = "Confirm save all".into(),
                 "Delete preset" => {
+                    self.prefs.favorite_racks.remove(&self.desk.rack_name);
                     self.prefs.racks.remove(&self.desk.rack_name);
                     self.desk.rack_name.clear();
                     let _ = self.persist();
@@ -854,4 +869,26 @@ impl App {
             }
         }
     }
+}
+
+fn format_form(u:&mut Ui,d:&mut Desk,name:&mut String,duration:bool){
+    u.spacing_mut().interact_size.y=26.;
+    u.style_mut().override_font_id=Some(FontId::proportional(13.));
+    Grid::new("audio-format").spacing(vec2(14.,10.)).show(u,|u|{
+        u.label("File Name");u.add_sized([208.,26.],singleline(name));u.end_row();
+        u.label("Sample Rate");
+        ComboBox::from_id_salt("rate").width(208.).selected_text(format!("{} Hz",d.new_rate)).show_ui(u,|u|{
+            for rate in [8000,11025,12000,16000,22050,24000,32000,44100,48000,88200,96000,176400,192000]{u.selectable_value(&mut d.new_rate,rate,format!("{rate} Hz"));}
+        });u.end_row();
+        u.label("Channels");
+        ComboBox::from_id_salt("channels").width(208.).selected_text(if d.new_channels==1{"Mono"}else{"Stereo"}).show_ui(u,|u|{
+            u.selectable_value(&mut d.new_channels,1,"Mono");u.selectable_value(&mut d.new_channels,2,"Stereo");
+        });u.end_row();
+        u.label("Bit Depth");
+        ComboBox::from_id_salt("bits").width(208.).selected_text(format!("{}-bit",d.record_bits)).show_ui(u,|u|{
+            for b in [16,24,32]{u.selectable_value(&mut d.record_bits,b,format!("{b}-bit"));}
+        });u.end_row();
+        if duration {u.label("Duration");u.add_sized([208.,26.],DragValue::new(&mut d.seconds).range(0.01..=60.).speed(0.1).suffix(" s"));u.end_row();}
+    });
+    u.add_space(12.);
 }

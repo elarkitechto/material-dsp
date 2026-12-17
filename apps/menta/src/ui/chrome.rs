@@ -149,10 +149,19 @@ impl App {
                 Popup::open_id(u.ctx(), Id::new(("main-menu", name)));
             }
             popup.id(Id::new(("main-menu", name))).show(|p| {
-                p.set_min_width(224.);
-                p.visuals_mut().widgets.hovered.corner_radius = CornerRadius::ZERO;
-                p.visuals_mut().widgets.hovered.expansion = 0.;
+                menu_style(p);
+                let first_row = p.cursor().top();
                 if *name == "Favorites" {
+                    for key in &self.prefs.favorite_racks {
+                        if let Some(rack) = self.prefs.racks.get(key)
+                            && p.button(format!("Rack · {key}")).clicked()
+                        {
+                            self.desk.rack_name = key.clone();
+                            self.prefs.rack = rack.clone();
+                            self.preview = None;
+                            p.close();
+                        }
+                    }
                     for key in self
                         .prefs
                         .actions
@@ -167,13 +176,33 @@ impl App {
                             p.close();
                         }
                     }
-                    p.separator();
+                    if p.cursor().top() > first_row { p.separator(); }
                 }
                 if *name == "View" {
                     ruler::time_menu(p, &mut self.desk, cmd, !self.docs.is_empty());
                     p.separator();
                 }
                 for &item in *items {
+                    if *name == "Help" {
+                        if matches!(item, "Report an Issue" | "Support Development") {
+                            p.separator();
+                        }
+                        let label = if item == "Shortcuts" { "Keyboard Shortcuts" } else { item };
+                        if p.button(label).clicked() {
+                            match item {
+                                "Report an Issue" => p.ctx().open_url(OpenUrl::new_tab("https://github.com/elarkitechto/material-dsp/issues/new?title=%5BMenta%5D%20")),
+                                "Support Development" => p.ctx().open_url(OpenUrl::new_tab("https://ko-fi.com/genaroochoa")),
+                                "Check for Updates…" => {
+                                    self.desk.update_status = "Checking for updates…".into();
+                                    self.desk.update_check = Some(updates::check());
+                                    self.popup = "Check for Updates".into();
+                                }
+                                _ => *cmd = item.into(),
+                            }
+                            p.close();
+                        }
+                        continue;
+                    }
                     if *name == "Edit" && item == "Snap" {
                         ruler::snapping(p, &mut self.desk);
                         continue;
@@ -185,6 +214,7 @@ impl App {
                             p.menu_button(
                                 if markers { "Markers" } else { "Zero Crossings" },
                                 |ui| {
+                                    menu_style(ui);
                                     for &entry in *items {
                                         if !(if markers {
                                             entry.ends_with("marker")
@@ -212,6 +242,7 @@ impl App {
                     }
                     if item == "Generate Tones" {
                         p.menu_button("Generate", |ui| {
+                            menu_style(ui);
                             if ui.button("Tones…").clicked() {
                                 *cmd = item.into();
                                 ui.close();
@@ -234,6 +265,7 @@ impl App {
                     }
                     if item == "Open recent" && !self.prefs.recent.is_empty() {
                         p.menu_button("Open recent", |ui| {
+                            menu_style(ui);
                             let mut chosen = None;
                             for path in &self.prefs.recent {
                                 if ui
@@ -260,21 +292,15 @@ impl App {
                         });
                         continue;
                     }
-                    if matches!(
-                        item,
-                        "Save"
-                            | "Close"
-                            | "Cut"
-                            | "Select all"
-                            | "Insert silence"
-                            | "Shortcuts"
-                            | "Add Gain"
-                            | "Workspaces"
-                            | "Dry"
+                    if p.cursor().top() > first_row && matches!((*name, item),
+                        ("File", "Close" | "Save" | "Batch export" | "Exit")
+                        | ("Edit", "Cut" | "Select all" | "Insert silence" | "Batch process" | "Shortcuts")
+                        | ("Effects", "Invert" | "Match Loudness" | "Add Gain" | "Plug-in manager")
+                        | ("View", "All document tabs" | "Commands")
+                        | ("Window", "Analyze" | "Scan queue")
                     ) {
                         p.separator();
                     }
-
                     let label = match item {
                         "Effects rack" if *name == "Effects" => "Show Effects Rack",
                         "Effects rack" => "Effects Rack",
@@ -289,39 +315,11 @@ impl App {
                         "New Audio File" => "New Audio File…",
                         _ => item,
                     };
-                    let enabled = self.command_available(item);
-                    let resp = p.allocate_response(
-                        vec2(224., 22.),
-                        if enabled {
-                            Sense::click()
-                        } else {
-                            Sense::hover()
-                        },
-                    );
-                    if !enabled {
-                        let area = resp.rect.shrink2(vec2(6., 0.));
-                        txt(p, area, label, QUIET);
-                        if let Some(k) = self.prefs.keys.get(item) {
-                            text(p, area, shortcut_label(k), QUIET, 11., Align2::RIGHT_CENTER, 0);
-                        }
-                        continue;
+                    let mut button = Button::new(label);
+                    if let Some(key) = self.prefs.keys.get(item).filter(|v| !v.is_empty()) {
+                        button = button.shortcut_text(shortcut_label(key));
                     }
-                    if resp.hovered() {
-                        block(p, resp.rect, GRID);
-                    }
-                    txt(p, resp.rect.shrink2(vec2(6., 0.)), label, INK);
-                    if let Some(k) = self.prefs.keys.get(item) {
-                        text(
-                            p,
-                            resp.rect.shrink2(vec2(6., 0.)),
-                            shortcut_label(k),
-                            QUIET,
-                            11.,
-                            Align2::RIGHT_CENTER,
-                            0,
-                        );
-                    }
-                    if resp.clicked() {
+                    if p.add_enabled(self.command_available(item), button).clicked() {
                         *cmd = item.into();
                         p.close();
                     }
@@ -330,20 +328,10 @@ impl App {
             x += width;
         }
         block(u, rect(0., TITLE_HEIGHT + 24., w, 36.), PANEL);
-        for x in [100., 170., 240.] {
+        for x in [100.,170.] {
             block(u, rect(x, TITLE_HEIGHT + 31., 1., 22.), GRID);
         }
-        for (x, name) in [
-            (8., "Open file"),
-            (38., "Save"),
-            (68., "Export"),
-            (108., "Selection"),
-            (138., "Hand"),
-            (178., "Undo"),
-            (208., "Redo"),
-            (248., "Add marker"),
-            (278., "New Audio File"),
-        ] {
+        for (x,name) in [(8.,"New Audio File"),(38.,"Save"),(68.,"Export"),(108.,"Undo"),(138.,"Redo"),(178.,"Add marker")] {
             let disabled = !self.command_available(name);
             if disabled {
                 glyph(
@@ -354,32 +342,14 @@ impl App {
                 );
                 continue;
             }
-            if icon(
-                u,
-                x,
-                TITLE_HEIGHT + 28.,
-                name,
-                match name {
-                    "Hand" => self.desk.hand,
-                    "Selection" => !self.desk.hand,
-                    _ => false,
-                },
-            )
-            .clicked()
-            {
-                match name {
-                    "Hand" => self.desk.hand = true,
-                    "Selection" => self.desk.hand = false,
-                    "Open file" => *cmd = "Open".into(),
-                    _ => *cmd = name.into(),
-                }
-            }
+            if icon(u,x,TITLE_HEIGHT+28.,name,false).clicked(){*cmd=name.into();}
         }
-        let x = w - 628.;
+        let x = w - 550.;
+        if w>=1030. {
         txt(
             u,
-            rect(x - 48., TITLE_HEIGHT + 30., 46., 24.),
-            "Action",
+            rect(x - 55., TITLE_HEIGHT + 30., 54., 24.),
+            "Favorite",
             QUIET,
         );
         let action = if self.action.is_empty() {
@@ -422,18 +392,20 @@ impl App {
             }
             .into();
         }
-        let d = &mut self.desk;
-        let view = rect(w - 462., TITLE_HEIGHT + 30., 76., 24.);
-        let label = if d.freq { "Waveform" } else { "Spectrum" };
-        if self.docs.is_empty() {
-            text(u, view, label, QUIET, 11., Align2::CENTER_CENTER, 0);
-        } else if button(u, view, label, false)
-            .on_hover_text(if d.freq { "Return to waveform editing" } else { "Inspect the frequency spectrum" })
-            .clicked()
-        {
-            d.freq = !d.freq;
-            self.spectrum.clear();
         }
+        let d=&mut self.desk;
+        let center=(w*0.5-104.).min(if w>=1030. {w-824.}else{w-595.}).max(210.);
+        for (i,label,g) in [(false,"Waveform","Waveform view"),(true,"Spectrum","Frequency Analysis")] {
+            let b=rect(center+if i {106.}else{0.},TITLE_HEIGHT+29.,104.,26.);
+            let active=d.freq==i;
+            let resp=hit(u,b);
+            fill(u,b,if active {DARK}else if resp.hovered(){GRID}else{FIELD});
+            let color=if active {M}else{DIM};
+            glyph(u.painter(),b.left_center()+vec2(15.,0.),g,color);
+            txt(u,b.with_min_x(b.left()+29.),label,color);
+            if resp.clicked() && (!i || !self.docs.is_empty()) {d.freq=i;self.spectrum.clear();}
+        }
+        if icon(u,w-32.,TITLE_HEIGHT+28.,"Preferences",false).clicked(){*cmd="Preferences".into();}
         if icon(u, w - 380., TITLE_HEIGHT + 28., "Show Levels", !d.no_levels).clicked() {
             d.full_editor = false;
             d.no_levels = !d.no_levels;
@@ -442,19 +414,19 @@ impl App {
             d.full_editor = false;
             d.no_sel = !d.no_sel;
         }
-        if icon(u, w - 76., TITLE_HEIGHT + 28., "Left panels", !d.no_left).clicked() {
+        if icon(u, w - 94., TITLE_HEIGHT + 28., "Left panels", !d.no_left).clicked() {
             d.full_editor = false;
             d.no_left = !d.no_left;
         }
-        if icon(u, w - 48., TITLE_HEIGHT + 28., "Right panels", d.right).clicked() {
+        if icon(u, w - 64., TITLE_HEIGHT + 28., "Right panels", d.right).clicked() {
             d.full_editor = false;
             d.right = !d.right;
         }
-        let r = rect(w - 312., TITLE_HEIGHT + 30., 224., 24.);
+        let r = rect(w - 312., TITLE_HEIGHT + 30., 208., 24.);
         fill(u, r, FIELD);
         glyph(u.painter(), r.left_center() + vec2(16., 0.), "Search", DIM);
         let edit = u.put(
-            rect(r.left() + 30., r.top() + 2., 188., 20.),
+            rect(r.left() + 30., r.top() + 2., 172., 20.),
             singleline(&mut self.command)
                 .id_salt("command-field")
                 .frame(Frame::NONE)
@@ -553,23 +525,56 @@ impl App {
         let y = h - 21.;
         block(u, rect(0., y, w, 21.), PANEL);
         block(u, rect(0., y, w, 1.), GRID);
-        let state = if self.player.is_some() {
+        let state = if let Some(c) = &self.desk.capture {
+            if c.paused.load(Ordering::Relaxed) {
+                "Paused"
+            } else {
+                "Recording"
+            }
+        } else if self.player.is_some() {
             "Playing"
         } else if self.status.is_empty() || self.status == "Ready" {
             "Stopped"
         } else {
             &self.status
         };
-        let r = rect(10., y, w - 625., 21.);
-        txt(u, r, state, DIM);
-        hit(u, r).on_hover_text(state);
+        let r = rect(10., y, w - 545., 21.);
+        let detail=if let Some(doc)=self.docs.get(self.idx).filter(|_| self.desk.capture.is_none()) {
+            format!("{}   ·   {}   ·   Cursor {}   ·   Selection {} – {}   ·   {}",state,doc.name(),time(doc.pos,doc.snap.a.sr),time(doc.sel[0],doc.snap.a.sr),time(doc.sel[1],doc.snap.a.sr),time(doc.sel[1].abs_diff(doc.sel[0]),doc.snap.a.sr))
+        } else {format!("{}   ·   {} files   ·   {} batch   ·   {} loudness",state,self.docs.len()+self.tray.len(),self.lists[0].len(),self.lists[1].len())};
+        text(u, r, &detail, DIM, 11., Align2::LEFT_CENTER, 0);
+        hit(u, r).on_hover_text(detail);
         let path = self.prefs.options.cache.primary_dir();
         let free = self.desk.disk.read(u.ctx(), &path);
         let disk = rect(w - 124., y, 120., 21.);
         let label = free.map_or_else(|| "— GiB free".into(), |n| format!("{:.1} GiB free", n as f64 / 1073741824.));
         text(u, disk, &label, DIM, 11., Align2::CENTER_CENTER, 0);
-        hit(u, disk).on_hover_text(format!("Free space for temporary audio\n{}", path.display()));
-        if let Some(d) = self.docs.get(self.idx) {
+        hit(u, disk).on_hover_text(format!(
+            "Free space for temporary audio\n{}",
+            path.display()
+        ));
+        if let Some(c) = &self.desk.capture {
+            let label = format!(
+                "{} Hz · {}-bit · {}     {}",
+                self.desk.new_rate,
+                self.desk.record_bits,
+                if self.desk.new_channels == 1 {
+                    "Mono"
+                } else {
+                    "Stereo"
+                },
+                time(c.frames(), c.sr)
+            );
+            text(
+                u,
+                rect(w - 600., y, 463., 21.),
+                label,
+                DIM,
+                11.,
+                Align2::RIGHT_CENTER,
+                0,
+            );
+        } else if let Some(d) = self.docs.get(self.idx) {
             let a = &d.snap.a;
             let mut right = w - 124.;
             for (width, label) in [
@@ -588,17 +593,17 @@ impl App {
                             / 1e6
                     ),
                 ),
-                (96., time(a.len(), a.sr)),
+                (78., time(a.len(), a.sr)),
                 (
-                    76.,
+                    58.,
                     if a.ch == 2 {
                         "Stereo".into()
                     } else {
                         "Mono".into()
                     },
                 ),
-                (120., format_name(a).into()),
-                (95., format!("{} kHz", a.sr as f32 / 1000.)),
+                (104., format_name(a).into()),
+                (74., format!("{} kHz", a.sr as f32 / 1000.)),
             ] {
                 right -= width;
                 block(u, rect(right, y + 4., 1., 13.), GRID);
@@ -607,9 +612,9 @@ impl App {
                     rect(right + 2., y, width - 4., 21.),
                     label,
                     DIM,
-                    10.,
+                    11.,
                     Align2::CENTER_CENTER,
-                    1,
+                    0,
                 );
             }
         }
@@ -680,4 +685,17 @@ fn disk_space_refreshes_after_the_first_frame() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+pub(super) fn menu_style(ui: &mut Ui) {
+    ui.set_min_width(224.);
+    let style = ui.style_mut();
+    style.override_font_id = Some(FontId::proportional(11.));
+    style.spacing.interact_size.y = 24.;
+    style.spacing.button_padding = vec2(8., 2.);
+    style.spacing.item_spacing.y = 1.;
+    style.visuals.override_text_color = Some(INK);
+    style.visuals.widgets.hovered.corner_radius = CornerRadius::ZERO;
+    style.visuals.widgets.hovered.expansion = 0.;
+    style.visuals.widgets.hovered.weak_bg_fill = GRID;
 }

@@ -3,7 +3,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=MENTA_PATCH");
     println!("cargo:rerun-if-env-changed=MENTA_DATE");
     let patch = env::var("MENTA_PATCH")
-        .unwrap_or_default()
+        .unwrap_or_else(|_| "0".into())
+        .trim()
         .parse::<u16>()
         .unwrap_or(0);
     let date = env::var("MENTA_DATE").unwrap_or_else(|_| "Development".into());

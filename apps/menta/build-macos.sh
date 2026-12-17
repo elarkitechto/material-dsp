@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 unset MENTA_PATCH MENTA_DATE
 if [[ $# != 0 ]]; then
-    if [[ $# != 2 || $1 != --paired || ! $2 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ || -n ${CI:-} ]]; then
+    if [[ $# != 2 || $1 != --paired || ! $2 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
         echo "Usage: bash build-macos.sh [--paired YYYY-MM-DD]" >&2
         exit 2
     fi

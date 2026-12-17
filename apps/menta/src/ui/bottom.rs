@@ -13,7 +13,7 @@ fn meter_decay() {
 }
 impl App {
     pub(super) fn update_meters(&mut self, u: &Ui) {
-        let mut now = [0.; 2];
+        let mut now = self.desk.capture.as_mut().map_or([0.; 2], |c| c.update());
         if let Some(player) = &self.player {
             let i = player.cursor.load(Ordering::Relaxed);
             for c in 0..2 {

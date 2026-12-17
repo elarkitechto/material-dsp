@@ -1,6 +1,12 @@
 use super::*;
 #[derive(Default)]
 pub struct Desk {
+    pub update_check: Option<std::sync::mpsc::Receiver<String>>,
+    pub update_status: String,
+    pub(super) focus: Option<super::docks::Pane>,
+    pub(super) drop_zones: Vec<(Rect, usize)>,
+    pub record_bits: u32,
+    pub star: bool,
     pub export_queue: usize,
     pub clear_cache: bool,
     pub manage_recovery: bool,
@@ -79,13 +85,13 @@ pub struct Desk {
     pub freq: bool,
     pub(super) disk: super::chrome::DiskSpace,
     pub compare: bool,
-    pub hand: bool,
+    pub record_at: Option<usize>,
     pub follow: bool,
     pub snap: bool,
     pub samples: bool,
     pub slot: usize,
     pub insert_slot: Option<usize>,
-    pub filter: String,
+    pub filter: [String; 2],
     pub preset: String,
     pub rack_name: String,
     pub bypass: bool,
@@ -100,7 +106,7 @@ pub struct Desk {
     pub destination: String,
     pub source_folder: bool,
     pub overwrite: bool,
-    pub settings: bool,
+    pub inputs:Option<Vec<(String,usize)>>,
     pub linear: bool,
     pub line: bool,
     pub peak: bool,
@@ -136,10 +142,19 @@ impl App {
         let w = r.width();
         let h = r.height();
         block(u, r, BASE);
-        u.add_enabled_ui(self.job.is_none() && self.popup.is_empty(), |u| {
-            self.chrome(u, w, cmd);
-            self.panels(u, w, h, cmd);
-        });
+        u.add_enabled_ui(
+            self.job.is_none() && self.popup.is_empty() && self.desk.capture.is_none(),
+            |u| {
+                self.chrome(u, w, cmd);
+                self.desk.drop_zones.clear();
+                self.panels(u, w, h, cmd);
+            },
+        );
+        if let Some(r) = self.desk.editor_area
+            && self.desk.capture.is_some()
+        {
+            self.recording_editor(u, r, cmd);
+        }
         self.status_bar(u, w, h);
         if !cfg!(target_os = "macos") && !u.input(|i| i.viewport().maximized.unwrap_or(false)) {
             use ResizeDirection::*;
@@ -182,9 +197,12 @@ impl App {
             return;
         }
         match cmd {
-            "Hand" | "Selection" => { self.desk.hand = cmd == "Hand"; return; }
             "Open file" => { self.dispatch("Open"); return; }
             _ => {}
+        }
+        if cmd == "Delete" && self.desk.focus.is_some() {
+            self.delete_in_panel();
+            return;
         }
         self.focus_panel(cmd);
         if self.more(cmd) {

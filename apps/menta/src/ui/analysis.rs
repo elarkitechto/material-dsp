@@ -314,21 +314,15 @@ impl App {
         let x = r.left();
         let y = r.top();
         if panel_icon(u, x + 4., y + 30., "Open file", false).clicked() {
-            *cmd = "Open".into();
+            if let Some(paths) = dialog().pick_files() { self.load_into(paths, false, Some(q)); }
         }
-        if !self.docs.iter().any(|d| d.queues[q].selected) {
+        if !self.lists[q].iter().any(|d| d.queues[q].selected) {
             inactive_icon(u, x + 2. + PANEL_STEP, y + 30., "Trash");
         } else if panel_icon(u, x + 4. + PANEL_STEP, y + 30., "Trash", false)
             .on_hover_text("Remove selected files from queue")
             .clicked()
         {
-            for d in &mut self.docs {
-                if d.queues[q].selected {
-                    d.queues[q].included = false;
-                    d.queues[q].present = false;
-                    d.queues[q].selected = false;
-                }
-            }
+            self.lists[q].retain(|d| !d.queues[q].selected);
         }
         if action_button(u, rect(x + 56., y + 32., 62., 24.), "Scan", can_export) {
             *cmd = "Scan queue".into();
@@ -338,8 +332,8 @@ impl App {
             rect(x + 128., y + 32., 350., 24.),
             format!(
                 "{} files   •   {} scanned",
-                self.docs.iter().filter(|d| d.queues[q].present).count(),
-                self.docs
+                self.lists[q].iter().filter(|d| d.queues[q].present).count(),
+                self.lists[q]
                     .iter()
                     .filter(|d| d.queues[q].present && d.stats.is_some())
                     .count()
@@ -375,7 +369,7 @@ impl App {
                 true,
                 false,
             );
-            for (i, d) in self.docs.iter_mut().enumerate() {
+            for (i, d) in self.lists[q].iter_mut().enumerate() {
                 if !d.queues[q].present {
                     continue;
                 }
@@ -427,7 +421,7 @@ impl App {
             }
             if let Some(i) = pick {
                 let multi = ui.input(|v| v.modifiers.command);
-                for (j, d) in self.docs.iter_mut().enumerate() {
+                for (j, d) in self.lists[q].iter_mut().enumerate() {
                     if j == i {
                         d.queues[q].selected = !multi || !d.queues[q].selected;
                     } else if !multi {

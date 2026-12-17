@@ -60,13 +60,6 @@ pub(super) fn glyph(p: &Painter, center: Pos2, name: &str, c: Color32) {
             }
             return;
         }
-        "New Audio File" => {
-            let r = Rect::from_center_size(center, vec2(14., 18.));
-            p.rect_stroke(r, 2., (1.4, c), StrokeKind::Inside);
-            p.hline(center.x - 4. ..=center.x + 4., center.y, (1.4, c));
-            p.vline(center.x, center.y - 4. ..=center.y + 4., (1.4, c));
-            return;
-        }
         "Favorite rack" => {
             let pts = (0..=10)
                 .map(|i| {
@@ -190,15 +183,14 @@ fn icon_slot(u: &mut Ui, x: f32, y: f32, name: &str, active: bool, width: f32) -
         res
     } else {
         res.on_hover_text(match name {
-            "Selection" => "Drag across the waveform to select audio",
-            "Hand" => "Drag the waveform to scroll through the file",
-            "New Audio File" => "Create a new mono or stereo audio file",
-            "Record" => "Record the default input into a new document",
-            "Favorite rack" => "Save the current rack as a favorite preset",
-            "Open file" => "Open audio files in new tabs",
-            "Save" => "Save changes to the active file",
-            "Export" => "Choose output formats and export audio",
-            "Add marker" => "Mark the cursor position or the selected range",
+            "New Audio File" => "New audio file",
+            "Record" => "Record",
+            "Favorite rack" => "Toggle favorite",
+            "Open file" => "Open file",
+            "Import files" => "Import to Files",
+            "Save" => "Save file",
+            "Export" => "Export file",
+            "Add marker" => "Add marker",
             "Undo" => "Undo the last edit",
             "Redo" => "Restore the last undone edit",
             "Loop" => "Repeat the selection or the entire file",
@@ -337,6 +329,9 @@ pub(super) fn child(u: &mut Ui, r: Rect, id: &str) -> Ui {
     sub.spacing_mut().item_spacing = Vec2::ZERO;
     sub
 }
+pub(super) fn cell_width(u:&Ui,t:&str)->f32{
+    u.painter().layout_no_wrap(t.into(),FontId::proportional(11.),INK).size().x.ceil()+22.
+}
 pub(super) fn row(u: &Ui, r: Rect, widths: &[f32], cells: &[&str], header: bool, active: bool) {
     block(
         u,
@@ -349,8 +344,12 @@ pub(super) fn row(u: &Ui, r: Rect, widths: &[f32], cells: &[&str], header: bool,
             PANEL
         },
     );
+    let measure=Id::new(("measure-table",r.left().round() as i32,widths.len()));
+    let mut sizes=u.data(|d|d.get_temp::<Vec<f32>>(measure)).unwrap_or_else(||vec![0.;widths.len()]);
     let mut x = r.left();
     for (i, (&width, t)) in widths.iter().zip(cells).enumerate() {
+        if header {sizes[i]=0.;}
+        sizes[i]=sizes[i].max(cell_width(u,t));
         if i > 0 && header {
             block(u, rect(x, r.top() + 4., 1., 16.), GRID);
         }
@@ -375,6 +374,7 @@ pub(super) fn row(u: &Ui, r: Rect, widths: &[f32], cells: &[&str], header: bool,
         );
         x += width;
     }
+    u.data_mut(|d|d.insert_temp(measure,sizes));
     if !header {
         block(u, rect(r.left(), r.bottom() - 1., r.width(), 1.), GRID);
     }
@@ -416,7 +416,12 @@ pub(super) fn columns<const N: usize>(
             v[i + 1] -= delta;
         }
         if grip.double_clicked() {
-            v = default;
+            let measure=Id::new(("measure-table",r.left().round() as i32,N));
+            if let Some(sizes)=u.data(|d|d.get_temp::<Vec<f32>>(measure)){
+                let total=v[i]+v[i+1];
+                v[i]=sizes[i].clamp(32.,(total-32.).max(32.));
+                v[i+1]=total-v[i];
+            }
         }
     }
     u.data_mut(|d| d.insert_temp(key, v));

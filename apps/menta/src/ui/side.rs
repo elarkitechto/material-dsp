@@ -8,61 +8,27 @@ impl App {
             u.painter().rect_stroke(r, 0., (2., M), StrokeKind::Inside);
             if u.input(|i| i.pointer.any_released())
                 && let Some(index) = DragAndDrop::take_payload::<usize>(u.ctx())
-                && let Some(d) = self.docs.get_mut(*index)
+                && let Some(d) = self.docs.iter().chain(&self.tray).nth(*index)
             {
-                d.queues[q] = QueueEntry {
-                    present: true,
-                    included: true,
-                    selected: false,
-                };
+                let copy = Doc::new(d.path.clone(), d.snap.a.clone());
+                self.enqueue(q, copy);
             }
         }
     }
     pub(super) fn files_pane(&mut self, u: &mut Ui, r: Rect, cmd: &mut String) {
         let (dx, y, width, fh) = (r.left() - 4., r.top(), r.width(), r.height());
         let e = width - 300.;
-        if self.markers && self.docs.is_empty() {
-            inactive_icon(u, dx + 8., y + 29., "Add marker");
-        } else if panel_icon(
-            u,
-            dx + 8.,
-            y + 29.,
-            if self.markers {
-                "Add marker"
-            } else {
-                "Open file"
-            },
-            false,
-        )
-        .clicked()
-        {
-            *cmd = if self.markers {
-                "Add marker"
-            } else {
-                "Import files"
-            }
-            .into();
+        let buttons=if self.markers {vec![("Add marker","Add marker"),("Trash","Delete marker")]}else{vec![("Open file","Open"),("Import files","Import files"),("Trash","Delete")]};
+        let sx=8.+buttons.len() as f32*PANEL_STEP+5.;
+        for (i,(name,action)) in buttons.into_iter().enumerate(){
+            let x=dx+8.+i as f32*PANEL_STEP;
+            let enabled=if action=="Delete" {self.docs.len()+self.tray.len()>0} else {self.command_available(action)};
+            if !enabled {inactive_icon(u,x,y+29.,name);continue;}
+            let res=panel_icon(u,x,y+29.,name,false);
+            let res=if name=="Trash" {res.on_hover_text(if self.markers{"Delete marker"}else{"Close selected file"})}else{res};
+            if res.clicked(){*cmd=action.into();}
         }
-        if !self.command_available(if self.markers { "Delete marker" } else { "Close" }) {
-            inactive_icon(u, dx + 6. + PANEL_STEP, y + 29., "Trash");
-        } else if panel_icon(u, dx + 8. + PANEL_STEP, y + 29., "Trash", false)
-            .on_hover_text(if self.markers {
-                "Delete selected marker"
-            } else {
-                "Close selected file"
-            })
-            .clicked()
-        {
-            if self.markers {
-                *cmd = "Delete marker".into();
-            } else {
-                if let Some(i) = self.desk.file_row {
-                    self.switch(i);
-                }
-                *cmd = "Close".into();
-            }
-        }
-        search(u, rect(dx + 60., y + 32., 240. + e, 24.), &mut self.search);
+        search(u,rect(dx+sx,y+32.,300.+e-sx,24.),&mut self.search);
         let filter = self.search.to_lowercase();
 
         if self.markers {
@@ -123,32 +89,19 @@ impl App {
                         let grip = ui.interact(rect(edge-3., head.top(), 6., 24.), key, Sense::click_and_drag())
                             .on_hover_cursor(CursorIcon::ResizeHorizontal);
                         if grip.double_clicked() {
-                            ui.data_mut(|data| data.remove::<f32>(key));
+                            let target=self.docs.iter().chain(&self.tray).map(|doc|file_cells(doc)[i].clone()).chain(std::iter::once(labels[i].to_owned())).map(|v|cell_width(ui,&v)).fold(48f32,f32::max);
+                            ui.data_mut(|data| data.insert_temp(key,target-widths[i]));
                         } else if grip.dragged() {
                             let shift = (*size + grip.drag_delta().x).clamp(48., 1200.) - widths[i];
                             ui.data_mut(|data| data.insert_temp(key, shift));
                         }
                     }
-                    for (i, d) in self.docs.iter().enumerate() {
+                    for (i, d) in self.docs.iter().chain(&self.tray).enumerate() {
                         if !d.name().to_lowercase().contains(&filter) {
                             continue;
                         }
                         let r = ui.allocate_space(vec2(width, 24.)).1;
-                        let a = &d.snap.a;
-                        let cells = [
-                            d.name(),
-                            time(a.len(), a.sr),
-                            format!("{} Hz", a.sr),
-                            a.ch.to_string(),
-                            a.format.clone(),
-                            d.path.display().to_string(),
-                            d.stamp.map_or_else(
-                                || "—".into(),
-                                |s| format!("{:.2} MiB", s.0 as f64 / 1048576.),
-                            ),
-                            a.marks.len().to_string(),
-                            a.len().to_string(),
-                        ];
+                        let cells=file_cells(d);
                         row(
                             ui,
                             r,
@@ -174,13 +127,19 @@ impl App {
                     }
                 });
             if let Some(i) = pick {
-                self.switch(i);
+                if i>=self.docs.len() {
+                    let mut doc=self.tray.remove(i-self.docs.len());
+                    doc.history_states=self.prefs.options.history_states;
+                    self.docs.push(doc);
+                    self.switch(self.docs.len()-1);
+                }else{self.switch(i);}
+                self.desk.focus=None;
             }
             {
                 let x = dx + 4. + width * 0.5 - 42.;
                 let y = y + fh - 29.;
                 block(u, rect(dx + 8., y - 1., width - 8., 1.), GRID);
-                if self.docs.is_empty() {
+                if self.docs.is_empty() && self.tray.is_empty() {
                     inactive_icon(u, x, y, "Play");
                 } else if icon(
                     u,
@@ -228,7 +187,7 @@ impl App {
                 if hit(u, rr).on_hover_text("Auto-Play").clicked() {
                     self.desk.file_auto = !self.desk.file_auto;
                 }
-                if preview && let Some(doc) = self.docs.get(self.desk.file_row.unwrap_or(self.idx))
+                if preview && let Some(doc) = self.docs.iter().chain(&self.tray).nth(self.desk.file_row.unwrap_or(self.idx))
                 {
                     self.player = None;
                     self.audition = None;
@@ -248,38 +207,12 @@ impl App {
             }
         }
     }
-    pub(super) fn rack_menu(&mut self, u: &mut Ui, r: Rect, cmd: &mut String) {
-        let res = icon(u, r.right() - 30., r.top(), "Panel menu", false);
-        Popup::menu(&res).show(|ui| {
-            if ui.button("Clear rack…").clicked() {
-                self.popup = "Clear rack?".into();
-                ui.close();
-            }
-            ui.checkbox(&mut self.prefs.tail, "Keep effect tails");
-            for t in [
-                "Group rack and batch",
-                "Preview",
-                "A/B",
-                "Dry",
-                "Wet",
-                "Rack presets",
-            ] {
-                if ui
-                    .add_enabled(self.command_available(t), Button::new(t))
-                    .clicked()
-                {
-                    *cmd = t.into();
-                    ui.close();
-                }
-            }
-        });
-    }
     pub(super) fn rack_pane(&mut self, u: &mut Ui, r: Rect, cmd: &mut String) {
         let (dx, y, e, rh) = (r.left() - 4., r.top(), r.width() - 300., r.height());
         txt(u, rect(dx + 12., y + 32., 52., 24.), "Presets", DIM);
         let res = button(
             u,
-            rect(dx + 66., y + 32., 174. + e, 24.),
+            rect(dx + 66., y + 32., 142. + e, 24.),
             if self.prefs.rack.is_empty() {
                 "(Default)"
             } else if self.desk.rack_name.is_empty() {
@@ -292,7 +225,7 @@ impl App {
         Popup::menu(&res).show(|ui| {
             for (label, value) in [
                 ("(Default)", Some(vec![])),
-                ("(Last Applied)", self.prefs.last_rack.clone()),
+                ("(Last Applied Rack)", self.prefs.last_rack.clone()),
             ] {
                 if ui
                     .add_enabled(value.is_some(), Button::new(label))
@@ -313,33 +246,48 @@ impl App {
                     ui.close();
                 }
             }
-            if ui.button("Manage presets…").clicked() {
-                *cmd = "Rack presets".into();
-                ui.close();
-            }
         });
-        if panel_icon(
+        if panel_icon(u, dx + 211. + e, y + 30., "Save", false)
+            .on_hover_text("Save rack preset")
+            .clicked()
+        {
+            self.name.clear();
+            self.desk.star = false;
+            *cmd = "Rack presets".into();
+        }
+        block(u, rect(dx + 265. + e, y + 34., 1., 19.), GRID);
+        if !self.prefs.rack.iter().any(|fx| !fx.empty) {
+            inactive_icon(u,dx+270.+e,y+30.,"Favorite rack");
+        } else if panel_icon(
             u,
-            dx + 272. - PANEL_STEP + e,
+            dx + 272. + e,
             y + 30.,
             "Favorite rack",
-            false,
+            self.prefs.favorite_racks.contains(&self.desk.rack_name),
         )
         .on_hover_text("Save current rack as a favorite preset")
         .clicked()
         {
-            self.name.clear();
-            *cmd = "Rack presets".into();
+            let key = &self.desk.rack_name;
+            if self.prefs.racks.get(key) == Some(&self.prefs.rack) {
+                if !self.prefs.favorite_racks.remove(key) {
+                    self.prefs.favorite_racks.insert(key.clone());
+                }
+            } else {
+                self.name.clear();
+                self.desk.star = true;
+                *cmd = "Rack presets".into();
+            }
         }
         if self.prefs.racks.contains_key(&self.desk.rack_name) {
-            if panel_icon(u, dx + 272. + e, y + 30., "Trash", false)
+            if panel_icon(u, dx + 238. + e, y + 30., "Trash", false)
                 .on_hover_text("Delete preset")
                 .clicked()
             {
                 self.popup = "Delete rack preset?".into();
             }
         } else {
-            glyph(u.painter(), pos2(dx + 284. + e, y + 44.), "Trash", QUIET);
+            glyph(u.painter(), pos2(dx + 250. + e, y + 44.), "Trash", QUIET);
         }
         let mut rack = child(u, rect(dx + 12., y + 60., 284. + e, rh - 190.), "rack");
         let mut editor = None;
@@ -760,21 +708,17 @@ impl App {
         let export = if q == 0 { "Batch export" } else { "Match export" };
         let can_export = self.command_available(export);
         if panel_icon(u, dx + 8., y + 29., "Open file", false).clicked() {
-            *cmd = "Open".into();
+            if let Some(paths) = dialog().pick_files() {
+                self.load_into(paths, false, Some(q));
+            }
         }
-        if !self.docs.iter().any(|d| d.queues[q].selected) {
+        if !self.lists[q].iter().any(|d| d.queues[q].selected) {
             inactive_icon(u, dx + 6. + PANEL_STEP, y + 29., "Trash");
         } else if panel_icon(u, dx + 8. + PANEL_STEP, y + 29., "Trash", false)
             .on_hover_text("Remove selected files from queue")
             .clicked()
         {
-            for d in &mut self.docs {
-                if d.queues[q].selected {
-                    d.queues[q].included = false;
-                    d.queues[q].present = false;
-                    d.queues[q].selected = false;
-                }
-            }
+            self.lists[q].retain(|d| !d.queues[q].selected);
         }
         if !self.batch && !can_export {
             inactive_icon(u, dx + 8. + 2. * PANEL_STEP, y + 29., "Scan");
@@ -787,7 +731,7 @@ impl App {
         search(
             u,
             rect(dx + sx, y + 32., 300. + e - sx, 24.),
-            &mut self.desk.filter,
+            &mut self.desk.filter[q],
         );
         let compact = end - y < 300.;
         let settings = if self.batch {
@@ -822,16 +766,24 @@ impl App {
             "queue",
         );
         let mut pick = None;
-        if !self.docs.iter().any(|d| d.queues[q].present) {
-            txt(u, rect(dx+16., y+88., 274.+e, 22.), "Drag files here from Files", QUIET);
+        if !self.lists[q].iter().any(|d| d.queues[q].present) {
+            text(
+                u,
+                table.max_rect(),
+                "Drag and drop supported media files here",
+                DIM,
+                11.,
+                Align2::CENTER_CENTER,
+                0,
+            );
         }
         ScrollArea::vertical().show(&mut table, |ui| {
-            for (i, d) in self.docs.iter_mut().enumerate() {
+            for (i, d) in self.lists[q].iter_mut().enumerate() {
                 if !d.queues[q].present
                     || !d
                         .name()
                         .to_lowercase()
-                        .contains(&self.desk.filter.to_lowercase())
+                        .contains(&self.desk.filter[q].to_lowercase())
                 {
                     continue;
                 }
@@ -866,7 +818,7 @@ impl App {
             }
             if let Some(i) = pick {
                 let multi = ui.input(|v| v.modifiers.command);
-                for (j, d) in self.docs.iter_mut().enumerate() {
+                for (j, d) in self.lists[q].iter_mut().enumerate() {
                     if j == i {
                         d.queues[q].selected = !multi || !d.queues[q].selected;
                     } else if !multi {
@@ -1123,15 +1075,11 @@ impl App {
                         m.duration = end.saturating_sub(m.start);
                         changed = true;
                     }
-                    changed |= time_value(
-                        ui,
-                        cell(3),
-                        &mut m.duration,
-                        len - m.start,
-                        sr,
-                        self.desk.samples,
-                        M,
-                    );
+                    let mut seconds=m.duration as f64/sr as f64;
+                    if numeric(ui,cell(3),DragValue::new(&mut seconds).speed(1.).fixed_decimals(3).suffix(" s").range(0.0..=(len-m.start) as f64/sr as f64)).changed(){
+                        m.duration=((seconds*sr as f64).round() as usize).min(len-m.start);
+                        changed=true;
+                    }
                     let resp = button(
                         ui,
                         cell(4).shrink2(vec2(2., 1.)),
@@ -1156,4 +1104,23 @@ impl App {
             self.changed();
         }
     }
+}
+
+fn file_cells(d:&Doc)->[String;9]{
+                        let a = &d.snap.a;
+                        let cells = [
+                            d.name(),
+                            time(a.len(), a.sr),
+                            format!("{} Hz", a.sr),
+                            a.ch.to_string(),
+                            a.format.clone(),
+                            d.path.display().to_string(),
+                            d.stamp.map_or_else(
+                                || "—".into(),
+                                |s| format!("{:.2} MiB", s.0 as f64 / 1048576.),
+                            ),
+                            a.marks.len().to_string(),
+                            a.len().to_string(),
+                        ];
+cells
 }

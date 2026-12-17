@@ -2,6 +2,8 @@ use crate::{app::*, audio::*, doc::*};
 use eframe::egui::*;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+mod about_panel;
+mod updates;
 mod actions;
 mod analysis;
 mod bottom;
@@ -68,16 +70,16 @@ const MENUS: &[(&str, &[&str])] = &[
             "New Audio File",
             "Open",
             "Open recent",
-            "Save",
-            "Save as",
-            "Save all",
-            "Save selection as",
-            "Export",
-            "Batch export",
-            "Metadata",
-            "Recover",
             "Close",
             "Close all",
+            "Save",
+            "Save as",
+            "Save selection as",
+            "Save all",
+            "Batch export",
+            "Export",
+            "Metadata",
+            "Recover",
             "Exit",
         ],
     ),
@@ -86,18 +88,17 @@ const MENUS: &[(&str, &[&str])] = &[
         &[
             "Undo",
             "Redo",
+            "Enable all channels",
             "Cut",
             "Copy",
             "Copy to new",
             "Paste",
-            "Select all",
-            "Clear selection",
-            "Enable all channels",
             "Delete",
             "Crop",
+            "Select all",
+            "Clear selection",
             "Split",
             "Insert silence",
-            "Silence",
             "Add marker",
             "Rename marker",
             "Delete marker",
@@ -110,8 +111,9 @@ const MENUS: &[(&str, &[&str])] = &[
             "Adjust Right Side to Left",
             "Adjust Right Side to Right",
             "Snap",
-            "Shortcuts",
+            "Batch process",
             "Convert sample type",
+            "Shortcuts",
             "Preferences",
         ],
     ),
@@ -119,20 +121,22 @@ const MENUS: &[(&str, &[&str])] = &[
         "Effects",
         &[
             "Effects rack",
+            "Invert",
+            "Reverse",
+            "Silence",
             "Generate Tones",
+            "Match Loudness",
             "Gain",
             "Normalize peak",
             "Fade in",
             "Fade out",
-            "Reverse",
-            "Invert",
             "Remove DC",
             "Match",
             "Add Gain",
-            "Plug-in manager",
             "Rack presets",
             "Preview",
             "Apply",
+            "Plug-in manager",
         ],
     ),
     ("Favorites", &["Favorites", "Run", "Batch export"]),
@@ -156,26 +160,29 @@ const MENUS: &[(&str, &[&str])] = &[
     (
         "Window",
         &[
-            "Analyze",
-            "Scan queue",
-            "Properties",
-            "Files",
-            "Markers",
-            "Effects rack",
-            "Batch process",
-            "Loudness queue",
-            "Maximize editor",
-            "Group rack and batch",
             "Workspaces",
             "Save workspace",
             "Reset workspace",
-            "History",
+            "Analyze",
+            "Batch process",
             "Diagnostics panel",
-            "Match Loudness",
+            "Maximize editor",
+            "Effects rack",
+            "Files",
             "Frequency analysis",
+            "History",
+            "Levels",
+            "Markers",
+            "Match Loudness",
+            "Loudness queue",
+            "Metadata",
+            "Properties",
+            "Selection / View",
+            "Scan queue",
+            "Group rack and batch",
         ],
     ),
-    ("Help", &["Shortcuts", "About Menta"]),
+    ("Help", &["Shortcuts", "Report an Issue", "Check for Updates…", "Support Development", "About Menta"]),
 ];
 impl App {
     fn add_take(&mut self, name: String, a: Audio) {
@@ -214,6 +221,20 @@ impl App {
             })
             .show(ctx, |u| {
                 u.add_enabled_ui(self.job.is_none(), |u| match title.as_str() {
+                    "Check for Updates" => {
+                        u.label(format!("Installed version {}", env!("MENTA_VERSION")));
+                        if let Some(rx) = &self.desk.update_check {
+                            use std::sync::mpsc::TryRecvError;
+                            match rx.try_recv() {
+                                Ok(msg) => { self.desk.update_status = msg; self.desk.update_check = None; }
+                                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+                                Err(_) => { self.desk.update_status = "Could not check for updates.".into(); self.desk.update_check = None; }
+                            }
+                        }
+                        u.label(&self.desk.update_status);
+                        u.hyperlink_to("View releases", updates::RELEASES);
+                        close = export::form_single(u, "Close", true);
+                    }
                     "Delivery report" => {
                         ScrollArea::vertical().max_height(420.).show(u, |u| {
                             u.monospace(&self.report);
@@ -350,7 +371,7 @@ impl App {
                     }
                     "Save Favorite" => {
                         u.label("Name");
-                        let response = u.add(singleline(&mut self.name));
+                        let response = u.add_sized([u.available_width(),28.],singleline(&mut self.name));
                         if response.gained_focus() || !u.memory(|m| m.has_focus(response.id)) {
                             response.request_focus();
                         }
@@ -397,7 +418,7 @@ impl App {
                                         },
                                     ));
                                 }
-                                if u.button("Ã—").clicked() {
+                                if u.button("×").clicked() {
                                     del = Some(i)
                                 }
                             });
@@ -467,150 +488,22 @@ impl App {
                         });
                     }
                     "Rack presets" => {
-                        u.add(singleline(&mut self.name));
-                        if u.add_enabled(
-                            !self.name.trim().is_empty()
-                                && !matches!(self.name.trim(), "(Default)" | "(Last Applied)")
-                                && !self.prefs.racks.contains_key(self.name.trim()),
-                            primary_widget("Save current rack"),
-                        )
-                        .clicked()
-                        {
+                        u.label("Preset name");
+                        u.add_sized([u.available_width(),28.],singleline(&mut self.name));
+                        let valid=!self.name.trim().is_empty() && !matches!(self.name.trim(),"(Default)"|"(Last Applied Rack)") && !self.prefs.racks.contains_key(self.name.trim());
+                        if !valid && !self.name.trim().is_empty(){u.colored_label(RED,"Name already in use");}
+                        let (ok,cancel)=export::form_pair(u,"Save",valid,true);
+                        close=cancel;
+                        if ok {
                             self.name = self.name.trim().to_string();
                             close = true;
                             self.prefs
                                 .racks
                                 .insert(self.name.clone(), self.prefs.rack.clone());
                             self.desk.rack_name = self.name.clone();
-                        }
-                        for (k, v) in &self.prefs.racks {
-                            if u.button(k).clicked() {
-                                self.desk.rack_name = k.clone();
-                                self.prefs.rack = v.clone();
-                                self.preview = None;
-                                close = true;
+                            if self.desk.star {
+                                self.prefs.favorite_racks.insert(self.name.clone());
                             }
-                        }
-                    }
-                    "Processing and presets" => {
-                        u.heading(if self.batch_export {
-                            "Batch export"
-                        } else {
-                            "Export file"
-                        });
-                        u.horizontal(|u| {
-                            u.add(singleline(&mut self.name));
-                            if u.add_enabled(
-                                !self.name.trim().is_empty(),
-                                Button::new("Save preset"),
-                            )
-                            .clicked()
-                            {
-                                self.prefs
-                                    .exports
-                                    .insert(self.name.clone(), self.prefs.export.clone());
-                            }
-                        });
-                        u.horizontal_wrapped(|u| {
-                            for (k, v) in &self.prefs.exports {
-                                if u.button(k).clicked() {
-                                    self.prefs.export = v.clone();
-                                    self.desk.preset = k.clone();
-                                }
-                            }
-                        });
-                        u.separator();
-                        let o = &mut self.prefs.export;
-                        let before = (o.bits, o.rate, o.dither);
-                        u.horizontal(|u| {
-                            for (i, t) in FMTS.iter().enumerate() {
-                                u.checkbox(&mut o.formats[i], t.to_uppercase());
-                            }
-                        });
-                        u.horizontal(|u| {
-                            u.label("Sample rate");
-                            ComboBox::from_id_salt("rate")
-                                .selected_text(if o.rate == 0 {
-                                    "Source".into()
-                                } else {
-                                    o.rate.to_string()
-                                })
-                                .show_ui(u, |u| {
-                                    for rate in [
-                                        0, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100,
-                                        48000, 88200, 96000, 176400, 192000,
-                                    ] {
-                                        u.selectable_value(
-                                            &mut o.rate,
-                                            rate,
-                                            if rate == 0 {
-                                                "Source".into()
-                                            } else {
-                                                rate.to_string()
-                                            },
-                                        );
-                                    }
-                                });
-                        });
-                        u.horizontal(|u| {
-                            u.label("WAV");
-                            for bits in [8, 16, 24, 32, 33] {
-                                u.selectable_value(
-                                    &mut o.bits,
-                                    bits,
-                                    if bits == 33 {
-                                        "32 float".into()
-                                    } else {
-                                        bits.to_string()
-                                    },
-                                );
-                            }
-                            u.checkbox(&mut o.dither, "TPDF dither");
-                        });
-                        if before != (o.bits, o.rate, o.dither) {
-                            o.source = false;
-                        }
-                        u.label("FLAC up to 24 bit  â€¢  MP3 up to 48 kHz");
-                        u.horizontal(|u| {
-                            u.checkbox(&mut o.vbr, "MP3 VBR");
-                            if o.vbr {
-                                u.add(Slider::new(&mut o.quality, 0..=9).text("Quality (0 best)"));
-                                return;
-                            }
-                            for v in [128, 192, 256, 320] {
-                                u.selectable_value(&mut o.kbps, v, v.to_string());
-                            }
-                        });
-                        u.horizontal(|u| {
-                            u.label("Suffix");
-                            u.add(singleline(&mut o.suffix));
-                        });
-                        u.separator();
-                        ComboBox::from_label("Favorite")
-                            .selected_text(if self.recipe.is_empty() {
-                                "None"
-                            } else {
-                                &self.recipe
-                            })
-                            .show_ui(u, |u| {
-                                u.selectable_value(&mut self.recipe, String::new(), "None");
-                                for k in self
-                                    .prefs
-                                    .actions
-                                    .keys()
-                                    .chain(self.prefs.fx_favorites.keys())
-                                {
-                                    u.selectable_value(&mut self.recipe, k.clone(), k);
-                                }
-                            });
-                        u.checkbox(&mut self.use_rack, "Render enabled rack slots");
-                        u.checkbox(&mut o.normalize, "Match loudness");
-                        if o.normalize {
-                            side::targets(u, o, u.cursor().left(), u.cursor().top());
-                            u.add_space(26.);
-                        }
-                        if export::form_single(u, "Back to Export Settings", true) {
-                            self.popup = "Export".into();
                         }
                     }
                     _ => close = self.extra_dialog(u, &title),
@@ -618,7 +511,15 @@ impl App {
                 let body = u.min_rect();
                 let bar = rect(body.left() - 16., body.top() - 52., body.width() + 32., 36.);
                 u.set_clip_rect(u.clip_rect().union(bar).intersect(ctx.content_rect()));
-                close |= export::title_bar(u, bar, &title);
+                close |= export::title_bar(
+                    u,
+                    bar,
+                    if title=="Rack presets" {if self.desk.star {"Save Rack Favorite"}else{"Save Rack Preset"}} else if title == "Record Audio File" {
+                        "New Audio File"
+                    } else {
+                        &title
+                    },
+                );
             });
         if close {
             if title == "Save Favorite" {
@@ -763,7 +664,7 @@ impl eframe::App for App {
                 self.exit_pending = true;
                 self.popup = "Wait for task".into();
                 self.prompt_focus = 0;
-            } else if self.popup.is_empty() {
+            } else if self.popup.is_empty() && self.desk.capture.is_none() {
                 self.begin_close(true, true);
             }
         }
@@ -830,6 +731,16 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(if busy { 150 } else { 3000 }));
         }
         let mut cmd = String::new();
+        if self.desk.capture.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(33));
+            self.desktop(u, &mut cmd);
+            self.capture_command(
+                &cmd,
+                native_close,
+                ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Space)),
+            );
+            return;
+        }
         if ctx.input(|i| {
             i.modifiers.command && !i.modifiers.shift && !i.modifiers.alt && i.key_pressed(Key::K)
         }) && self.popup.is_empty()
@@ -849,7 +760,14 @@ impl eframe::App for App {
                     .collect()
             });
             if !paths.is_empty() && self.popup.is_empty() {
-                self.open(paths);
+                let target = ctx.input(|i| i.pointer.latest_pos()).and_then(|pt| {
+                    self.desk
+                        .drop_zones
+                        .iter()
+                        .find(|(r, _)| r.contains(pt))
+                        .map(|(_, q)| *q)
+                });
+                self.load_into(paths, true, target);
             }
             if self.job.is_none() && self.popup.is_empty() && !ctx.egui_wants_keyboard_input() {
                 ctx.input(|i| {
@@ -888,49 +806,15 @@ impl eframe::App for App {
         if let Some(p) = &mut self.player {
             p.meters = p.controls.meters();
         }
+        if self.popup != "Rack presets" {
+            self.desk.star = false;
+        }
         self.desktop(u, &mut cmd);
         if !self.popup.is_empty() && !matches!(self.popup.as_str(), "Export")
         {
             block(u, u.max_rect(), Color32::from_black_alpha(110));
         }
-        if let Some(c) = &self.desk.capture {
-            let failed = c.failed.load(Ordering::Acquire);
-            let msg = format!(
-                "{} / {}    Â·    {} Hz    Â·    {} ch",
-                time(c.frames(), c.sr),
-                time(c.limit(), c.sr),
-                c.sr,
-                c.ch
-            );
-            ctx.request_repaint_after(Duration::from_millis(40));
-            let stop = Window::new("Recording")
-                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                .collapsible(false)
-                .resizable(false)
-                .show(&ctx, |ui| {
-                    ui.monospace(msg);
-                    export::form_single(ui, "Stop", true)
-                })
-                .and_then(|v| v.inner)
-                .unwrap_or(false);
-            if stop
-                || failed
-                || native_close
-                || c.frames() == c.limit()
-                || ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Space))
-            {
-                let a = self.desk.capture.take().unwrap().finish();
-                self.popup.clear();
-                if a.len() > 0 {
-                    self.add_take(format!("Recording-{}.wav", self.docs.len() + 1), a);
-                }
-                if failed {
-                    self.report = "Input disconnected. Any captured audio was kept.".into();
-                    self.popup = "Operation failed".into();
-                }
-            }
-            return;
-        }
+
         if self.popup == "About Menta" {
             self.about(u);
         } else if self.popup == "Export" {
@@ -1087,3 +971,67 @@ pub fn start() -> eframe::Result {
 
 #[cfg(test)]
 mod checks;
+
+impl App {
+    fn capture_command(&mut self, cmd: &str, native_close: bool, stop: bool) {
+        let c = self.desk.capture.as_ref().unwrap();
+        let failed = c.failed.load(Ordering::Acquire);
+        if cmd == "Pause" {
+            c.paused.fetch_xor(true, Ordering::Relaxed);
+        }
+        if failed || native_close || cmd == "Stop" || c.frames() == c.limit() || stop {
+            let mut a = self.desk.capture.take().unwrap().finish();
+            if a.len() > 0 {
+                let d = &self.desk;
+                let opt = Export {
+                    rate: d.new_rate,
+                    channels: d.new_channels,
+                    bits: if d.record_bits == 32 {
+                        33
+                    } else {
+                        d.record_bits
+                    },
+                    source: false,
+                    ..Default::default()
+                };
+                let raw = a.clone();
+                a = raw.converted(opt).unwrap_or_else(|e| {
+                    self.report = e.to_string();
+                    self.popup = "Operation failed".into();
+                    a
+                });
+                let n = a.len();
+                if let Some(at)=self.desk.record_at.take() && let Some(doc)=self.docs.get_mut(self.idx) {
+                    let mut snap=doc.snap.clone();
+                    let ch=snap.a.ch;
+                    let end=(at+n).min(snap.a.len());
+                    if a.sr==snap.a.sr && a.ch==ch && let Ok(x)=snap.a.x.replace(at*ch..end*ch,&a.x){
+                        snap.a.x=x;
+                        doc.change(snap);
+                        doc.sel=[at,at+n];
+                        doc.pos=at+n;
+                        doc.view=[0,doc.snap.a.len()];
+                        self.changed();
+                    }else{self.add_take("Recovered take.wav".into(),a);}
+                }else{
+                self.add_take(
+                    format!("{}.wav", self.name.trim().trim_end_matches(".wav")),
+                    a,
+                );
+                self.docs[self.idx].sel = [0, n];
+                self.docs[self.idx].pos = n;
+                }
+            }
+            self.desk.focus = None;
+            if native_close {
+                self.exit_pending = true;
+            }
+            self.status = if failed {
+                "Input disconnected"
+            } else {
+                "Stopped"
+            }
+            .into();
+        }
+    }
+}

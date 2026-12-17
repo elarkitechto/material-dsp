@@ -134,10 +134,10 @@ impl App {
         if let Some(i) = select {
             self.switch(i)
         }
-        if self.desk.freq && close_panel(u, r.right() - 30., top) {
+        if self.desk.freq && close_panel(u, r.right() - 60., top) {
             *cmd = "Frequency analysis".into();
         }
-        let nav = rect(left + 8., top + 32., w - 52., 32.);
+        let nav = rect(left + 8., top + 32., w - 90., 32.);
         fill(u, nav, BG);
         if self.docs.is_empty() {
             inactive_icon(u, r.right() - 36., top + 34., "Fit all");
@@ -155,13 +155,13 @@ impl App {
         );
         let tx = if w < 700. { left + 225. } else { r.center().x };
         for (name, offset) in [
-            ("Back", -120.),
-            ("Forward", -88.),
+            ("Back", -112.),
+            ("Forward", -80.),
             ("Loop", -48.),
-            ("Stop", -8.),
-            ("Pause", 24.),
-            ("Play", 56.),
-            ("Record", 96.),
+            ("Stop", -16.),
+            ("Pause", 16.),
+            ("Play", 48.),
+            ("Record", 80.),
         ] {
             if !self.command_available(name) {
                 inactive_icon(
@@ -241,7 +241,10 @@ impl App {
                 d.sel = [d.pos; 2];
             }
         } else {
-            mono(u, rect(left + 12., y + 6., 110., 28.), "00:00.000", M);
+            let tr = rect(left + 10., y + 6., 104., 28.);
+            let mut clock = child(u, tr, "transport-clock");
+            clock.style_mut().override_font_id = Some(FontId::monospace(16.));
+            time_value(&mut clock, tr, &mut 0, 0, 48000, self.desk.samples, M);
         }
         let Some(d) = self.docs.get_mut(self.idx) else {
             let r = Rect::from_center_size(body.center(), vec2(162., 32.));
@@ -264,7 +267,7 @@ impl App {
         let [l, h] = d.view;
         let span = h - l;
         let (major, minor) = ruler::steps(span, body.width(), sr, self.desk.samples);
-        let inner = nav.shrink2(vec2(2., 1.));
+        let inner = nav.shrink2(vec2(0., 1.));
         let navx = |i: usize| inner.left() + inner.width() * i as f32 / n as f32;
         for c in 0..k {
             let height = inner.height() / k as f32;
@@ -372,11 +375,7 @@ impl App {
         let p = u.painter().with_clip_rect(timeline);
         let response = u
             .interact(body, Id::new("wave"), Sense::click_and_drag())
-            .on_hover_cursor(if self.desk.hand {
-                CursorIcon::Grab
-            } else {
-                CursorIcon::Text
-            });
+            .on_hover_cursor(CursorIcon::Text);
         if let Some(pt) = response.interact_pointer_pos() {
             let snap = |i: usize| {
                 if self.desk.snap {
@@ -411,14 +410,7 @@ impl App {
                 self.player = None;
             }
             if response.dragged_by(PointerButton::Primary) {
-                if self.desk.hand {
-                    u.ctx().set_cursor_icon(CursorIcon::Grabbing);
-                    let start = (l as f64
-                        - response.drag_delta().x as f64 * span as f64 / body.width() as f64)
-                        .round()
-                        .clamp(0., (n - span) as f64) as usize;
-                    d.view = [start, start + span];
-                } else {
+                {
                     let b = snap(pos(pt.x));
                     d.sel = [self.anchor.min(b), self.anchor.max(b)];
                     d.pos = d.sel[0];
@@ -474,14 +466,14 @@ impl App {
             d.pos = if self.desk.snap {
                 ruler::snap(at, a, self.desk.snap_mode, major, minor, (span as f32 * 6. / body.width()).ceil() as usize)
             } else { at };
-            d.sel = [d.pos; 2];
+            if d.sel[0]==d.sel[1] { d.sel = [d.pos; 2]; }
             self.player = None;
         }
         if bar.drag_started_by(PointerButton::Primary)
             && let Some(pt) = u.input(|i| i.pointer.press_origin())
         {
             let [a, b] = d.sel;
-            let mode = if self.desk.hand || (span < n && pan.contains(pt)) {
+            let mode = if span < n && pan.contains(pt) {
                 4
             } else if head_rect.contains(pt)
                 && (a == b || (pt.x - x(a)).abs() > 5. && (pt.x - x(b)).abs() > 5.)
@@ -523,7 +515,7 @@ impl App {
             if mode == 5 {
                 d.pos = snap(next);
                 if a == b {
-                    d.sel = [d.pos; 2];
+                    if d.sel[0]==d.sel[1] { d.sel = [d.pos; 2]; }
                 }
                 u.ctx().set_cursor_icon(CursorIcon::Grabbing);
             } else if mode == 4 {
@@ -777,10 +769,25 @@ impl App {
                     d.sel = [at, at + m.duration];
                     self.player = None;
                 }
-                if m.duration > 0 {
-                    let end = x((at + m.duration).min(h));
-                    painter_range(u, x(at), end, top);
+            }
+            if m.duration>0 {
+                let end=at+m.duration;
+                if end>=l && at<=h {
+                    let left=x(at.max(l));
+                    let right=x(end.min(h));
+                    let band=rect(left,top+68.,(right-left).max(1.),17.);
+                    fill(u,band,RAISED);
+                    for (edge,dir) in [(left,1.),(right,-1.)] {
+                        let mid=band.center().y;
+                        u.painter().add(Shape::convex_polygon(vec![pos2(edge,mid),pos2(edge+dir*5.,mid-5.),pos2(edge+dir*5.,mid+5.)],DIM,Stroke::NONE));
+                        if o.guides {
+                            p.extend(Shape::dashed_line(&[pos2(edge,ruler.top()),pos2(edge,body.bottom())],(1.,DIM),2.,3.));
+                        }
+                    }
+                    if band.width()>18. {txt(u,band.shrink2(vec2(8.,0.)),&m.name,INK);}
+                    if hit(u,band.shrink2(vec2(8.,0.))).clicked(){d.pos=at;d.sel=[at,end];self.player=None;}
                 }
+                continue;
             }
             let i = &at;
             let t = &m.name;
@@ -878,22 +885,13 @@ impl App {
             return;
         }
         if let Some(f) = fade {
-            for c in 0..k {
-                if !d.mask[c] {
-                    continue;
-                }
-                let height = body.height() / k as f32;
-                let mid = body.top() + height * (c as f32 + 0.5);
-                {
-                    let points = (0..=80)
-                        .map(|j| {
-                            let i = f.start + (f.end - f.start - 1) * j / 80;
-                            pos2(x(i), mid - (height * 0.5 - 2.) * f.gain(i))
-                        })
-                        .collect();
-                    p.add(Shape::line(points, (1.5, YELLOW)));
-                }
-            }
+            let points = (0..=80)
+                .map(|j| {
+                    let i = f.start + (f.end - f.start - 1) * j / 80;
+                    pos2(x(i), body.bottom() - body.height() * f.gain(i))
+                })
+                .collect();
+            p.add(Shape::line(points, (1.5, YELLOW)));
             if commit_fade {
                 if let Err(e) = d.apply_fade(f) {
                     self.status = e.to_string();
@@ -1017,14 +1015,96 @@ pub(super) fn follow(view: &mut [usize; 2], n: usize, pos: usize, center: bool) 
     }
 }
 
-fn painter_range(u: &Ui, a: f32, b: f32, top: f32) {
-    block(u, rect(a, top + 83., b - a, 2.), M);
-    flag(u.painter(), b, top + 70., DIM);
+pub(super) fn fade_bend(dy: f32) -> f32 {
+    let bend = 1. + (dy.abs() / if dy < 0. { 14. } else { 36. }).ln_1p();
+    if dy < 0. { bend.recip() } else { bend }
 }
 
-// La duración sigue el eje horizontal. El eje vertical pierde sensibilidad
-// de forma logarítmica y mantiene simetría entre ambas direcciones.
-pub(super) fn fade_bend(dy: f32) -> f32 {
-    let bend = 1. + (dy.abs() / 170.).ln_1p();
-    if dy < 0. { bend.recip() } else { bend }
+impl App {
+    pub(super) fn recording_editor(&mut self, u: &mut Ui, r: Rect, cmd: &mut String) {
+        let c = self.desk.capture.as_mut().unwrap();
+
+        let n = c.frames();
+        let sr = c.sr as usize;
+        let offset=(self.desk.record_at.unwrap_or(0) as f64*sr as f64/self.desk.new_rate as f64) as usize;
+        let page = 10 * sr;
+        let start = n.saturating_sub(1) / page * page;
+        block(u, r, PANEL);
+        txt(
+            u,
+            rect(r.left() + 10., r.top(), r.width() - 20., 24.),
+            &format!("Editor: {} *", self.name),
+            M,
+        );
+        let body = r.shrink2(vec2(10., 48.));
+        block(u, body, Color32::BLACK);
+        let x =
+            |i: usize| body.left() + body.width() * i.saturating_sub(start) as f32 / page as f32;
+        for j in 0..10 {
+            let i = start + j * sr;
+            txt(
+                u,
+                rect(x(i), body.top() - 22., 65., 20.),
+                &time(offset+i, c.sr),
+                DIM,
+            );
+            block(u, rect(x(i), body.top(), 1., body.height()), GRID);
+        }
+        let channels = self.desk.new_channels;
+        let h = body.height() / channels as f32;
+        for ch in 0..channels {
+            let mid = body.top() + h * (ch as f32 + 0.5);
+            block(u, rect(body.left(), mid, body.width(), 1.), GRID);
+            for (i, p) in c.peaks.iter().enumerate().skip(start / 256) {
+                let (low, high) = p[ch.min(c.ch - 1)];
+                let top = mid - high.min(1.) * h * 0.5;
+                let bottom = mid - low.max(-1.) * h * 0.5;
+                block(
+                    u,
+                    rect(
+                        x(i * 256),
+                        top,
+                        (body.width() * 256. / page as f32).max(1.),
+                        (bottom - top).max(1.),
+                    ),
+                    WAVE,
+                );
+            }
+        }
+        block(u, rect(x(n), body.top(), 1., body.height()), RED);
+        let y = r.bottom() - 34.;
+        u.painter().text(
+            pos2(body.left(), y + 14.),
+            Align2::LEFT_CENTER,
+            time(offset+n, c.sr),
+            FontId::monospace(16.),
+            M,
+        );
+        u.painter().rect_stroke(r, 0., (1., M), StrokeKind::Inside);
+        for (name, dx) in [
+            ("Back", -112.),
+            ("Forward", -80.),
+            ("Loop", -48.),
+            ("Stop", -16.),
+            ("Pause", 16.),
+            ("Play", 48.),
+            ("Record", 80.),
+        ] {
+            if matches!(name, "Back" | "Forward" | "Play" | "Loop") {
+                inactive_icon(u, r.center().x + dx, y, name);
+                continue;
+            }
+            if icon(
+                u,
+                r.center().x + dx,
+                y,
+                name,
+                name == "Record" || (name == "Pause" && c.paused.load(Ordering::Relaxed)),
+            )
+            .clicked()
+            {
+                *cmd = if name == "Pause" { "Pause" } else { "Stop" }.into();
+            }
+        }
+    }
 }

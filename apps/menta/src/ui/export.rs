@@ -200,7 +200,15 @@ impl App {
         let mut run = false;
         let d = &mut self.desk;
         let o = &mut self.prefs.export;
-        let doc = &self.docs[self.idx];
+        let doc = if self.batch_export {
+            let q = d.export_queue;
+            let Some(doc) = self.lists[q].iter().find(|doc| doc.queues[q].included) else {
+                return;
+            };
+            doc
+        } else {
+            &self.docs[self.idx]
+        };
         let a = &doc.snap.a;
         let base = doc.path.file_stem().unwrap_or_default().to_string_lossy();
         let types = FMTS
@@ -302,10 +310,7 @@ impl App {
                     o.suffix.clear();
                     ui.close();
                 }
-                if ui.button("Presets and processing…").clicked() {
-                    d.settings = true;
-                    ui.close();
-                }
+
             });
             if !o.template.is_empty(){txt(u,rect(x+16.,y+80.,496.,16.),"Template   ·   {index}   {name}   {format}   ·   extension added automatically",DIM);field(u,rect(x+16.,y+98.,496.,24.),&mut o.template,"{name}");}
  else{for (dx, label, value) in [
@@ -370,10 +375,7 @@ impl App {
                                 ui.checkbox(&mut o.formats[j], t.to_uppercase());
                             }
                             ui.separator();
-                            if ui.button("Presets and processing…").clicked() {
-                                d.settings = true;
-                                ui.close();
-                            }
+
                         });
                 } else if button(u, rect(x + 424., yy, 88., 24.), "Change…", false).clicked()
                     || res.clicked()
@@ -390,22 +392,21 @@ impl App {
                 &mut include,
             );
             o.no_metadata = !include;if self.batch_export{check(u,rect(x+266.,y+353.,240.,20.),"Dequeue successful files",&mut o.dequeue);}
-            if self.batch_export || o.normalize || self.use_rack {
-                if button(
-                    u,
-                    rect(x + 16., r.bottom() - PAD - HEIGHT, 142., HEIGHT),
-                    if o.normalize {
-                        "Match loudness…"
-                    } else {
-                        "Processing…"
-                    },
-                    false,
-                )
-                .clicked()
-                {
-                    d.settings = true;
-                }
-            }
+            let b=rect(x+16.,r.bottom()-PAD-HEIGHT,135.,HEIGHT);
+            let res=button(u,b,"Export options",false);
+            Popup::menu(&res).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui|{
+                ui.checkbox(&mut self.use_rack,"Apply Effects Rack");
+                ui.checkbox(&mut o.normalize,"Match loudness");
+                if o.normalize {side::targets(ui,o,ui.cursor().left(),ui.cursor().top());ui.add_space(28.);}
+                ui.menu_button("Favorite",|ui|{
+                    ui.selectable_value(&mut self.recipe,String::new(),"None");
+                    for key in self.prefs.actions.keys().chain(self.prefs.fx_favorites.keys()){ui.selectable_value(&mut self.recipe,key.clone(),key);}
+                });
+                ui.separator();
+                for (key,preset) in &self.prefs.exports {if ui.button(key).clicked(){*o=preset.clone();ui.close();}}
+                ui.add(singleline(&mut self.name).hint_text("Preset name"));
+                if ui.add_enabled(!self.name.trim().is_empty(),Button::new("Save export preset")).clicked(){self.prefs.exports.insert(self.name.trim().into(),o.clone());ui.close();}
+            });
             let (accept, cancel) = pair(u, r, "Export");
             close |= cancel;
             run |= accept;
@@ -565,9 +566,6 @@ impl App {
         if close {
             self.popup.clear();
             d.overwrite = false;
-        } else if d.settings {
-            d.settings = false;
-            self.popup = "Processing and presets".into();
         } else if run && let Err(e) = self.export() {
             self.status = format!("{e:#}");
             self.report = self.status.clone();

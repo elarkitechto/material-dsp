@@ -27,6 +27,9 @@ pub struct Options {
     #[serde(deserialize_with = "read_class")]
     pub api: String,
     pub pair: usize,
+    pub right_output:Option<usize>,
+    pub input:String,
+    pub input_map:[usize;2],
     pub rate: u32,
     pub buffer: u32,
     pub history_states: usize,
@@ -67,7 +70,7 @@ impl Default for Options {
             red: -6.,
             device: String::new(),
             api: default_class(),
-            pair: 0,
+            pair: 0, right_output:None,input:String::new(),input_map:[0,1],
             rate: 0,
             buffer: 0,
             history_states: 1000,
@@ -274,7 +277,7 @@ impl App {
             d.draft = Options::default();
             d.cache_info = None;
             d.cache_error.clear();
-            d.devices = crate::output::devices(&d.draft.api);
+            d.inputs=None; d.devices = crate::output::devices(&d.draft.api);
             d.hardware = None;
             d.draft_samples = false;
             d.draft_amp = 0;
@@ -307,13 +310,13 @@ impl App {
             if (
                 &self.prefs.options.api,
                 &self.prefs.options.device,
-                self.prefs.options.pair,
+                self.prefs.options.pair,self.prefs.options.right_output,
                 self.prefs.options.rate,
                 self.prefs.options.buffer,
             ) != (
                 &d.draft.api,
                 &d.draft.device,
-                d.draft.pair,
+                d.draft.pair,d.draft.right_output,
                 d.draft.rate,
                 d.draft.buffer,
             ) {
@@ -339,7 +342,7 @@ impl App {
     }
 }
 pub(super) const CACHE_PAGE: usize = 7;
-pub(super) const PAGES: [&str; 9] = [
+pub(super) const PAGES: [&str; 10] = [
     "Waveform",
     "Display",
     "Audio Hardware",
@@ -349,6 +352,7 @@ pub(super) const PAGES: [&str; 9] = [
     "Markers & Metadata",
     "Media & Disk Cache",
     "Memory",
+    "Audio Channel Mapping",
 ];
 
 fn default_class() -> String {
@@ -510,7 +514,7 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
             });
         }
         2 => {
-            section(u, "Audio output", |u| {
+            section(u, "Audio devices", |u| {
                 let class_changed = dropdown(
                     u,
                     "Device Class",
@@ -518,12 +522,19 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
                     d.classes.iter().map(|s| (s.clone(), s.clone())),
                 );
                 if class_changed {
+                    d.inputs=None;
+                    o.input.clear();
+                    o.input_map=[0,1];
                     d.devices = crate::output::devices(&o.api);
                     o.device = if o.api == "ASIO" {
                         d.devices.first().cloned().unwrap_or_default()
                     } else {
                         String::new()
                     };
+                }
+                let inputs=d.inputs.get_or_insert_with(|| crate::capture::inputs(&o.api));
+                if dropdown(u,"Default Input",&mut o.input,inputs.iter().map(|(name,_)|(name.clone(),if name.is_empty(){"System default".into()}else{name.clone()}))){
+                    o.input_map=[0,1];
                 }
                 let mut devices: Vec<_> =
                     d.devices.iter().map(|s| (s.clone(), s.clone())).collect();
@@ -541,7 +552,7 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
                     );
                 }
                 if dropdown(u, "Default Output", &mut o.device, devices) || class_changed {
-                    o.pair = 0;
+                    o.pair = 0; o.right_output=None;
                     o.rate = 0;
                     o.buffer = 0;
                     d.hardware = None;
@@ -560,23 +571,6 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
                         return;
                     }
                 };
-                dropdown(
-                    u,
-                    "Channels",
-                    &mut o.pair,
-                    (0..caps.channels.saturating_sub(1).max(1))
-                        .step_by(2)
-                        .map(|i| {
-                            (
-                                i,
-                                if caps.channels == 1 {
-                                    "1 (mono)".into()
-                                } else {
-                                    format!("{} / {}", i + 1, i + 2)
-                                },
-                            )
-                        }),
-                );
                 let changed = dropdown(
                     u,
                     "Sample Rate",
@@ -784,6 +778,30 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
                 d.cache_info = None;
                 d.cache_error.clear();
             }
+        }
+        9 => {
+            let inputs=d.inputs.get_or_insert_with(||crate::capture::inputs(&o.api));
+            let n=inputs.iter().find(|(name,_)|name==&o.input).map_or(0,|v|v.1);
+            section(u,"Recording inputs",|u|{
+                if n==0 {u.label("Choose an input in Audio Hardware");return;}
+                for (i,label) in ["Left / Mono","Right"].into_iter().enumerate(){
+                    if n==1 {o.input_map[i]=0;}
+                    dropdown(u,label,&mut o.input_map[i],(0..n).map(|c|(c,format!("Input {}",c+1))));
+                }
+            });
+            section(u,"Playback outputs",|u|{
+                let Ok(caps)=d.hardware.get_or_insert_with(||crate::output::capabilities(o).map_err(|e|e.to_string())) else {u.label("Choose an output in Audio Hardware");return;};
+                let n=caps.channels;
+                let mut right=o.right_output.unwrap_or(o.pair+1);
+                let old=o.pair;
+                let choices=|| (0..n).map(|c|(c,format!("Output {}",c+1)));
+                if dropdown(u,"Left",&mut o.pair,choices()) && o.pair==right {right=old;}
+                if n>1 {
+                    let prev=right;
+                    if dropdown(u,"Right",&mut right,choices()) && right==o.pair {o.pair=prev;}
+                    o.right_output=Some(right);
+                }
+            });
         }
         8 => {
             let bytes = d.ram.unwrap_or_default();

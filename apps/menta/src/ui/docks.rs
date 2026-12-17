@@ -236,6 +236,7 @@ impl App {
             "Selection / View" => Selection,
             _ => return,
         };
+        self.desk.focus = Some(p);
         self.desk.docks.hidden.retain(|&v| v != p);
         self.pick_tab(p);
         if LEFT.contains(&self.desk.docks.slot(p)) {
@@ -353,12 +354,15 @@ impl App {
         });
         if let Some(t) = clicked {
             p = t;
+            self.desk.focus = Some(t);
             self.pick_tab(t);
         }
-        if p == Rack {
-            self.rack_menu(u, r, cmd);
+        self.panel_focus(u, r, Some(p));
+        if matches!(p, Batch | Loudness | Comparison) {
+            self.desk.drop_zones.push((r, usize::from(p != Batch)));
         }
-        if p != Rack && close_panel(u, r.right() - 30., r.top()) {
+        if close_panel(u, r.right() - 30., r.top()) {
+            self.desk.focus = None;
             let split = match p {
                 Files | Markers => self.desk.docks.slot(Files) != self.desk.docks.slot(Markers),
                 Batch | Loudness => self.desk.docks.slot(Batch) != self.desk.docks.slot(Loudness),
@@ -368,6 +372,7 @@ impl App {
                 _ => false,
             };
             match p {
+                Rack => self.desk.docks.hidden.push(Rack),
                 _ if split => self.desk.docks.hidden.push(p),
                 Files | Markers => self.desk.no_files = true,
                 Loudness | Batch => {
@@ -393,6 +398,9 @@ impl App {
             });
         } else {
             self.paint_pane(&mut pane, p, r, cmd);
+        }
+        if self.desk.focus == Some(p) {
+            u.painter().rect_stroke(r, 0., (1., M), StrokeKind::Inside);
         }
     }
     pub(super) fn panels(&mut self, u: &mut Ui, w: f32, h: f32, cmd: &mut String) {
@@ -572,7 +580,14 @@ impl App {
             end - top - extra,
         );
         self.desk.editor_area = Some(area);
-        self.wave(u, area, cmd);
+        self.panel_focus(u, area, None);
+        if self.desk.capture.is_none() {
+            self.wave(u, area, cmd);
+        }
+        if self.desk.focus.is_none() {
+            u.painter()
+                .rect_stroke(area, 0., (1., M), StrokeKind::Inside);
+        }
         if self.desk.freq {
             self.frequency(u, area);
         }
@@ -621,7 +636,7 @@ impl App {
         }
         self.drop_panel(u, area, &targets);
         if !self.desk.full_editor {
-            let handle = rect(area.right() - 66., area.top(), 28., 28.);
+            let handle = rect(area.right() - 28., area.top(), 28., 28.);
             let drag = u
                 .interact(handle, Id::new("editor-position"), Sense::drag())
                 .on_hover_cursor(CursorIcon::Grab)
@@ -870,5 +885,54 @@ mod tests {
         let right = layout.insert(Markers, 3, false);
         assert_eq!(layout.ordered(RIGHT)[..2], [right, 3]);
         assert_eq!(layout.clone().checked(), layout);
+    }
+}
+
+impl App {
+    fn panel_focus(&mut self, u: &Ui, r: Rect, pane: Option<Pane>) {
+        if u.is_enabled() && u.rect_contains_pointer(r) && u.input(|i| i.pointer.any_pressed()) {
+            self.desk.focus = pane;
+        }
+    }
+
+    pub(crate) fn can_delete(&self) -> bool {
+        let doc = self.docs.get(self.idx);
+        match self.desk.focus {
+            Some(Files) => self.desk.file_row.unwrap_or(self.idx)<self.docs.len()+self.tray.len(),
+            Some(Markers) => self.command_available("Delete marker"),
+            Some(p @ (Batch | Loudness | Comparison)) => {
+                let q = usize::from(p != Batch);
+                self.lists[q].iter().any(|d| d.queues[q].selected)
+            }
+            Some(_) => false,
+            None => {
+                doc.is_some_and(|d| d.sel[0] < d.sel[1] && d.sel[1] - d.sel[0] < d.snap.a.len())
+            }
+        }
+    }
+
+    pub(super) fn delete_in_panel(&mut self) {
+        if self.job.is_some() {
+            return;
+        }
+        match self.desk.focus {
+            Some(Files) => {
+                let row=self.desk.file_row.unwrap_or(self.idx);
+                if row>=self.docs.len(){
+                    if row-self.docs.len()<self.tray.len(){self.tray.remove(row-self.docs.len());}
+                    self.desk.file_row=None;
+                    self.audition=None;
+                    return;
+                }
+                self.switch(row);
+                self.begin_close(false, false);
+            }
+            Some(Markers) => self.dispatch("Delete marker"),
+            Some(p @ (Batch | Loudness | Comparison)) => {
+                let q = usize::from(p != Batch);
+                self.lists[q].retain(|d| !d.queues[q].selected);
+            }
+            _ => {}
+        }
     }
 }

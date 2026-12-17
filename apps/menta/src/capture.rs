@@ -11,20 +11,37 @@ use std::sync::{
 };
 pub struct Capture {
     stream: cpal::Stream,
+    pub paused: Arc<AtomicBool>,
+    pub peaks: Vec<[(f32, f32); 2]>,
     data: Arc<[AtomicU32]>,
     count: Arc<AtomicUsize>,
     pub failed: Arc<AtomicBool>,
     pub sr: u32,
     pub ch: usize,
 }
+fn input_host(api:&str)->Result<cpal::Host>{
+    if api=="MME" || api.is_empty(){Ok(cpal::default_host())}else{crate::output::host(api)}
+}
+pub fn inputs(api:&str)->Vec<(String,usize)> {
+    let Ok(host)=input_host(api) else{return vec![]};
+    let count=|d:&cpal::Device|d.default_input_config().map_or(0,|v|v.channels() as usize);
+    let mut list=vec![(String::new(),host.default_input_device().as_ref().map_or(0,count))];
+    if let Ok(devices)=host.input_devices(){
+        for device in devices {
+            if let Ok(desc)=device.description(){list.push((desc.name().to_owned(),count(&device)));}
+        }
+    }
+    list
+}
 impl Capture {
-    pub fn start() -> Result<Self> {
-        let device = cpal::default_host()
-            .default_input_device()
-            .context("No default audio input")?;
+    pub fn start(api:&str,name:&str,map:[usize;2],ch:usize) -> Result<Self> {
+        let host=input_host(api)?;
+        let device=if name.is_empty(){host.default_input_device()}else{host.input_devices()?.find(|v|v.description().is_ok_and(|d|d.name()==name))}.context("Choose an available input in Audio Hardware")?;
         let config = device.default_input_config()?;
         let sr = config.sample_rate();
-        let ch = config.channels() as usize;
+        let inputs=config.channels() as usize;
+        let map=if inputs==1 {[0,0]}else{map};
+        ensure!(inputs>0 && map.iter().take(ch).all(|&v|v<inputs),"Check Audio Channel Mapping");
         ensure!(
             (1..=2).contains(&ch) && sr > 0 && sr <= 192000,
             "Choose a mono or stereo input up to 192 kHz"
@@ -33,6 +50,8 @@ impl Capture {
         let data: Arc<[AtomicU32]> = (0..capacity).map(|_| AtomicU32::new(0)).collect();
         let count = Arc::new(AtomicUsize::new(0));
         let failed = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        let pause = paused.clone();
         let error = failed.clone();
         let write = data.clone();
         let cursor = count.clone();
@@ -41,9 +60,13 @@ impl Capture {
                 device.build_input_stream(
                     config.config(),
                     move |samples: &[$t], _| {
+                        if pause.load(Relaxed) {
+                            return;
+                        }
                         let start = cursor.load(Relaxed);
-                        let n = (capacity - start).min(samples.len()) / ch * ch;
-                        for (dst, &s) in write[start..start + n].iter().zip(samples) {
+                        let n = ((capacity-start)/ch).min(samples.len()/inputs)*ch;
+                        for (i,dst) in write[start..start+n].iter().enumerate(){
+                            let s=samples[i/ch*inputs+map[i%ch]];
                             dst.store(
                                 <f32 as cpal::FromSample<$t>>::from_sample_(s).to_bits(),
                                 Relaxed,
@@ -66,12 +89,30 @@ impl Capture {
         stream.play()?;
         Ok(Self {
             stream,
+            paused,
+            peaks: vec![],
             data,
             count,
             failed,
             sr,
             ch,
         })
+    }
+    pub fn update(&mut self) -> [f32; 2] {
+        let mut now = [0f32; 2];
+        let end = self.frames() / 256;
+        for block in self.peaks.len()..end {
+            let mut peak = [(0f32, 0f32); 2];
+            for i in block * 256 * self.ch..(block + 1) * 256 * self.ch {
+                let c = i % self.ch;
+                let v = f32::from_bits(self.data[i].load(Relaxed));
+                peak[c].0 = peak[c].0.min(v);
+                peak[c].1 = peak[c].1.max(v);
+                now[c] = now[c].max(v.abs());
+            }
+            self.peaks.push(peak);
+        }
+        now
     }
     pub fn frames(&self) -> usize {
         self.count.load(Acquire) / self.ch

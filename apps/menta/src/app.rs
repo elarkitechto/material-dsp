@@ -34,6 +34,8 @@ pub struct Prefs {
     pub rack: Vec<Fx>,
     pub last_rack: Option<Vec<Fx>>,
     pub hidden_columns: Vec<String>,
+    #[serde(default)]
+    pub favorite_racks: std::collections::BTreeSet<String>,
     pub racks: BTreeMap<String, Vec<Fx>>,
     pub exports: BTreeMap<String, Export>,
     pub export: Export,
@@ -56,6 +58,7 @@ impl Default for Prefs {
             rack: vec![],
             last_rack: None,
             hidden_columns: vec![],
+            favorite_racks: Default::default(),
             racks: BTreeMap::new(),
             exports: BTreeMap::new(),
             export: Export::default(),
@@ -108,9 +111,9 @@ impl Default for Prefs {
 pub enum Done {
     Properties(Stats, Stats),
     Findings(Stats, Vec<(usize, usize, usize)>),
-    Opened(Vec<Doc>, String, bool),
+    Opened(Vec<Doc>, String, bool, Option<usize>),
     Recovered(Box<crate::journal::Restored>),
-    Analysis(Vec<(usize, Stats)>),
+    Analysis(Vec<(usize, Stats)>, bool),
     Converted(Audio),
     Applied(Snapshot, bool),
     Gained(Snapshot),
@@ -130,6 +133,8 @@ pub struct App {
     pub rack_version: Vec<Fx>,
     pub rack_bypass: bool,
     pub docs: Vec<Doc>,
+    pub tray: Vec<Doc>,
+    pub lists: [Vec<Doc>; 2],
     pub idx: usize,
     pub player: Option<Player>,
     pub audition: Option<Player>,
@@ -220,6 +225,24 @@ impl App {
         self.import(paths, true)
     }
     fn import(&mut self, paths: Vec<PathBuf>, activate: bool) {
+        self.load_into(paths, activate, None);
+    }
+    pub fn enqueue(&mut self, q: usize, mut doc: Doc) {
+        let list = &mut self.lists[q];
+        doc.queues[q] = QueueEntry {
+            present: true,
+            included: true,
+            selected: false,
+        };
+        if let Some(entry) = list.iter_mut().find(|d| {
+            d.path == doc.path && (doc.path.is_absolute() || d.snap.a.x.same(&doc.snap.a.x))
+        }) {
+            *entry = doc;
+        } else {
+            list.push(doc);
+        }
+    }
+    pub fn load_into(&mut self, paths: Vec<PathBuf>, activate: bool, target: Option<usize>) {
         self.cancellable_work("Decoding audio…", move || {
             let mut docs = vec![];
             let mut errors = vec![];
@@ -232,7 +255,7 @@ impl App {
                     Err(e) => errors.push(format!("{} â€¢ {e}", path.display())),
                 }
             }
-            Ok(Done::Opened(docs, errors.join(" / "), activate))
+            Ok(Done::Opened(docs, errors.join(" / "), activate, target))
         })
     }
     pub fn switch(&mut self, i: usize) {
@@ -274,8 +297,25 @@ impl App {
             self.status = "Ready".into();
             match result? {
                 Done::Recovered(restored) => self.apply_recovery(*restored)?,
-                Done::Opened(mut docs, msg, activate) => {
+                Done::Opened(mut docs, msg, activate, target) => {
+                    if let Some(q) = target {
+                        for doc in docs {
+                            if !self.docs.iter().chain(&self.tray).any(|v|v.path==doc.path){
+                                self.tray.push(Doc::new(doc.path.clone(),doc.snap.a.clone()));
+                            }
+                            self.enqueue(q, doc);
+                        }
+                        self.status = msg;
+                        return Ok(());
+                    }
+                    if !activate {
+                        if !docs.is_empty(){self.desk.file_row=Some(self.docs.len()+self.tray.len());}
+                        self.tray.append(&mut docs);
+                        self.status=msg;
+                        return Ok(());
+                    }
                     if !docs.is_empty() {
+                        self.tray.retain(|v|!docs.iter().any(|a|a.path==v.path));
                         if activate || self.docs.is_empty() {
                             self.switch(self.docs.len());
                         } else {
@@ -304,9 +344,14 @@ impl App {
                     self.desk.findings = list;
                     self.status = format!("{} results", self.desk.findings.len());
                 }
-                Done::Analysis(list) => {
+                Done::Analysis(list, queue) => {
+                    let docs = if queue {
+                        &mut self.lists[1]
+                    } else {
+                        &mut self.docs
+                    };
                     for (i, s) in list {
-                        self.docs[i].stats = Some(s)
+                        docs[i].stats = Some(s)
                     }
                 }
                 Done::Converted(a) => {
@@ -378,8 +423,10 @@ impl App {
                     self.status = format!("Saved {}", path.display());
                 }
                 Done::Batch(msg, completed) => {
-                    for i in completed {
-                        self.docs[i].queues[self.desk.export_queue] = Default::default();
+                    let mut completed = completed;
+                    completed.sort_unstable();
+                    for i in completed.into_iter().rev() {
+                        self.lists[self.desk.export_queue].remove(i);
                     }
                     self.status = msg.lines().next().unwrap_or_default().into();
                     self.report = msg;
@@ -432,6 +479,16 @@ impl App {
         (total, total - base)
     }
     pub fn command_available(&self, cmd: &str) -> bool {
+        match cmd {
+            "Batch export" => return self.lists[0].iter().any(|d| d.queues[0].included),
+            "Match export" | "Scan queue" => {
+                return self.lists[1].iter().any(|d| d.queues[1].included);
+            }
+            "Recover"=>return !self.recoverable.is_empty(),
+            "Open recent"=>return !self.prefs.recent.is_empty(),
+            "Delete" => return self.can_delete(),
+            _ => {}
+        }
         // Only file-independent actions are available on the empty desktop.
         let Some(doc) = self.docs.get(self.idx) else {
             return matches!(
@@ -474,14 +531,11 @@ impl App {
                     | "Levels"
                     | "Snap"
                     | "Loop"
-                    | "Hand"
                     | "Selection"
             );
         };
         match cmd {
             s if s.starts_with("Adjust ") => doc.sel[0] < doc.sel[1],
-            "Batch export" => self.docs.iter().any(|d| d.queues[0].included),
-            "Match export" | "Scan queue" => self.docs.iter().any(|d| d.queues[1].included),
             "Delete marker" | "Rename marker" => {
                 doc.snap.a.marks.iter().any(|m| m.start == doc.pos)
             }
@@ -515,6 +569,45 @@ impl App {
         }
         self.status = String::new();
         match cmd {
+            "Analyze" | "Scan queue" => {
+                let queue = cmd == "Scan queue";
+                let list: Vec<_> = (if queue { &self.lists[1] } else { &self.docs })
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, d)| {
+                        if cmd == "Analyze" {
+                            *i == self.idx
+                        } else {
+                            d.queues[1].included
+                        }
+                    })
+                    .map(|(i, d)| (i, d.snap.a.clone()))
+                    .collect();
+                if cmd == "Analyze" {
+                    self.popup = "Diagnostics".into();
+                }
+                self.cancellable_work("Measuring…", move || {
+                    let total = list.len();
+                    Ok(Done::Analysis(
+                        list.into_iter()
+                            .enumerate()
+                            .map(|(n, (i, a))| {
+                                let _file = crate::progress::part(n, 1, total);
+                                Ok((i, a.stats()?))
+                            })
+                            .collect::<Result<_>>()?,
+                        queue,
+                    ))
+                });
+                return Ok(());
+            }
+            "Batch export" | "Match export" => {
+                self.desk.export_queue = usize::from(cmd == "Match export");
+                self.desk.selection_export = false;
+                self.batch_export = true;
+                self.popup = "Export".into();
+                return Ok(());
+            }
             "Open" | "Import files" => {
                 if let Some(p) = dialog().pick_files() {
                     self.import(p, cmd == "Open")
@@ -727,7 +820,7 @@ impl App {
                 self.switch(self.docs.len() - 2);
                 self.changed();
             }
-            "Export" | "Batch export" | "Match export" => {
+            "Export" => {
                 self.desk.export_queue = usize::from(cmd == "Match export");
                 self.desk.selection_export = false;
                 self.batch_export = cmd != "Export";
@@ -787,35 +880,6 @@ impl App {
                 self.work("Saving WAV…", move || {
                     a.save_checked(&p, &opt, true, stamp)?;
                     Ok(Done::Saved(p, true))
-                });
-            }
-            "Analyze" | "Scan queue" => {
-                let list: Vec<_> = self
-                    .docs
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, d)| {
-                        if cmd == "Analyze" {
-                            *i == self.idx
-                        } else {
-                            d.queues[1].included
-                        }
-                    })
-                    .map(|(i, d)| (i, d.snap.a.clone()))
-                    .collect();
-                if cmd == "Analyze" {
-                    self.popup = "Diagnostics".into();
-                }
-                self.cancellable_work("Measuring…", move || {
-                    let total = list.len();
-                    Ok(Done::Analysis(
-                        list.into_iter().enumerate()
-                            .map(|(n, (i, a))| {
-                                let _file = crate::progress::part(n, 1, total);
-                                Ok((i, a.stats()?))
-                            })
-                            .collect::<Result<_>>()?,
-                    ))
                 });
             }
             "Match" => {
@@ -938,18 +1002,21 @@ impl App {
         );
         ensure!(o.formats.contains(&true), "Select a format");
         ensure!(!o.suffix.contains(['/', '\\', ':']), "Invalid suffix");
-        let items: Vec<_> = self
-            .docs
-            .iter()
-            .enumerate()
-            .filter(|(i, d)| {
-                if self.batch_export {
-                    d.queues[self.desk.export_queue].included
-                } else {
-                    *i == self.idx
-                }
-            })
-            .map(|(idx, d)| {
+        let items: Vec<_> = (if self.batch_export {
+            &self.lists[self.desk.export_queue]
+        } else {
+            &self.docs
+        })
+        .iter()
+        .enumerate()
+        .filter(|(i, d)| {
+            if self.batch_export {
+                d.queues[self.desk.export_queue].included
+            } else {
+                *i == self.idx
+            }
+        })
+        .map(|(idx, d)| {
                 (
                     idx,
                     d.path.clone(),
@@ -976,6 +1043,7 @@ impl App {
         let protected: Vec<_> = self
             .docs
             .iter()
+            .chain(self.lists.iter().flatten())
             .filter_map(|d| d.path.canonicalize().ok())
             .collect();
         self.desk.overwrite = false;

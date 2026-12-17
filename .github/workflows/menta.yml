@@ -4,6 +4,7 @@ permissions:
   contents: read
 env:
   CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+  PACKAGE: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/menta-')) }}
 jobs:
   windows:
     runs-on: windows-2022
@@ -37,10 +38,34 @@ jobs:
           $env:MENTA_FFMPEG = "$env:RUNNER_TEMP\disabled.exe"
           cargo test --locked -p audio-engine --no-default-features
           cargo test --locked -p audio-engine --all-features
+          $patch = 0
+          if ($env:PACKAGE -eq 'true') {
+            $patch = [int](Get-Content apps/menta/build-number.txt -Raw)
+            $entry = Select-String -Path apps/menta/CHANGELOG.md -Pattern "^## 0[.]1[.]$patch · ([0-9]{4}-[0-9]{2}-[0-9]{2})$"
+            if (!$entry -or $patch -lt 1) { throw 'Missing release entry' }
+            $env:MENTA_DATE = $entry.Matches[0].Groups[1].Value
+            $env:MENTA_PATCH = "$patch"
+          }
           cargo test --locked -p menta --release
           cargo build --locked -p menta --release
-          if ((Get-Item target/release/menta.exe).VersionInfo.FileBuildPart -ne 0) { throw 'Invalid development version' }
+          if ((Get-Item target/release/menta.exe).VersionInfo.FileVersion -ne "0.1.$patch") { throw 'Invalid version' }
+          if ($patch) {
+            if ((Get-FileHash apps/menta/vendor/lame/libmp3lame.dll).Hash -ne 'AF486CFF2A070D7D101D4C2C4EC41D2B4FBC45DF9453EFBF76019054404D4663') { throw 'Invalid LAME binary' }
+            New-Item -ItemType Directory Menta
+            Copy-Item target/release/menta.exe Menta/Menta.exe
+            Copy-Item LICENSE,apps/menta/assets/*.txt,apps/menta/assets/*.zip,apps/menta/vendor/lame/* Menta
+            Copy-Item crates/audio-engine/LICENSE Menta/audio-engine-LICENSE.txt
+            Copy-Item vendor/cpal/LICENSE Menta/CPAL-LICENSE.txt
+            foreach ($id in 'MIT','APACHE') { Copy-Item "vendor/plughost-helper/LICENSE-$id" "Menta/plughost-helper-LICENSE-$id.txt" }
+            Compress-Archive Menta "Menta-0.1.$patch-Windows-x64.zip"
+          }
           git diff --exit-code HEAD -- Cargo.lock apps/menta/build-number.txt
+      - uses: actions/upload-artifact@v4
+        if: env.PACKAGE == 'true'
+        with:
+          name: menta-Windows-x64
+          path: Menta-*-Windows-x64.zip
+          if-no-files-found: error
   macos:
     runs-on: macos-15
     steps:
@@ -62,9 +87,23 @@ jobs:
         run: |
           cargo test --locked -p audio-engine --no-default-features
           cargo test --locked -p audio-engine --all-features
-          bash apps/menta/build-macos.sh
+          version=0.1.0
+          if [[ "$PACKAGE" == true ]]; then
+            version="0.1.$(cat apps/menta/build-number.txt)"
+            date=$(awk -v v="$version" '$1=="##" && $2==v {print $4}' apps/menta/CHANGELOG.md)
+            bash apps/menta/build-macos.sh --paired "$date"
+            cp apps/menta/Menta/Menta-macOS.zip "Menta-$version-macOS-arm64.zip"
+          else
+            bash apps/menta/build-macos.sh
+          fi
           ditto -x -k apps/menta/Menta/Menta-macOS.zip "$RUNNER_TEMP/check"
           app="$RUNNER_TEMP/check/Menta.app"
           codesign --verify --strict "$app"
-          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 0.1.0
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
           git diff --exit-code HEAD -- Cargo.lock apps/menta/build-number.txt
+      - uses: actions/upload-artifact@v4
+        if: env.PACKAGE == 'true'
+        with:
+          name: menta-macOS-arm64
+          path: Menta-*-macOS-arm64.zip
+          if-no-files-found: error

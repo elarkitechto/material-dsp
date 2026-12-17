@@ -100,13 +100,12 @@ impl Screen {
 #[test]
 fn tools_and_docks() {
     let mut s = Screen::new();
-    s.click(152., 70.);
-    assert!(s.app.desk.hand);
-    s.click(122., 70.);
-    assert!(!s.app.desk.hand);
+    s.click(21.,70.);
+    assert_eq!(s.app.popup,"New Audio File");
+    s.app.popup.clear();
     s.click(1221., 70.);
     assert!(s.app.desk.no_levels);
-    s.click(1565., 70.);
+    s.click(1550., 70.);
     assert!(s.app.desk.right);
     s.click(1494., 106.);
     assert_eq!(s.app.desk.page, 2);
@@ -746,7 +745,7 @@ fn fade_drag_is_logarithmic_and_survives_release() {
     let bend = editor::fade_bend;
     assert_eq!(bend(0.), 1.);
     assert!(bend(170.) - bend(85.) < bend(85.) - 1.);
-    assert!((bend(170.) * bend(-170.) - 1.).abs() < 1e-6);
+    assert!(bend(-30.) < 1. / bend(30.));
     for (start,end,frame) in [(327.,516.,3600),(1511.,1210.,42000)] {
         let mut s = Screen::new();
         s.point(start,221.,true);
@@ -872,4 +871,115 @@ fn zero_crossing_keeps_frame_alignment() {
     doc.sel = [2, 3];
     s.app.dispatch("Adjust Selection Outward");
     assert_eq!(s.app.docs[0].sel, [1, 4]);
+}
+
+#[test]
+fn independent_queues_without_editor() {
+    let mut s = Screen::new();
+    let a = s.app.docs.pop().unwrap().snap.a;
+    for q in 0..2 {
+        s.app.enqueue(q, Doc::new("source.wav".into(), a.clone()));
+        s.app.dispatch(["Batch export", "Match export"][q]);
+        assert_eq!(s.app.popup, "Export");
+        s.draw(vec![]);
+        s.app.popup.clear();
+    }
+    s.app.dispatch("Batch process");
+    s.app.lists[0][0].queues[0].selected = true;
+    s.app.dispatch("Delete");
+    assert!(s.app.lists[0].is_empty());
+    assert!(s.app.command_available("Scan queue"));
+    assert!(s.app.docs.is_empty());
+}
+
+#[test]
+fn files_delete_preserves_waveform_selection() {
+    let mut s = Screen::new();
+    s.app.docs[0].sel = [100, 200];
+    s.app.docs[0].dirty = true;
+    s.click(70., 200.);
+    assert!(s.app.desk.focus == Some(docks::Pane::Files));
+    s.app.dispatch("Delete");
+    assert!(s.app.closing.is_some());
+    assert_eq!(s.app.docs[0].sel, [100, 200]);
+    assert_eq!(s.app.docs[0].snap.a.len(), 48000);
+}
+
+#[test]
+#[ignore = "requires a microphone and records a short in-memory take"]
+fn live_input_transport() {
+    let mut s = Screen::new();
+    s.app.docs.clear();
+    s.app.dispatch("Record");
+    assert_eq!(s.app.popup, "Record Audio File");
+    s.app.popup.clear();
+    s.app.desk.capture = Some(crate::capture::Capture::start("","",[0,1],1).unwrap());
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(100));
+        s.draw(vec![]);
+    }
+    assert!(!s.app.desk.capture.as_ref().unwrap().peaks.is_empty());
+    s.app.capture_command("Pause", false, false);
+    std::thread::sleep(Duration::from_millis(100));
+    let n = s.app.desk.capture.as_ref().unwrap().frames();
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(s.app.desk.capture.as_ref().unwrap().frames(), n);
+    s.app.capture_command("Pause", false, false);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(s.app.desk.capture.as_ref().unwrap().frames() > n);
+    s.app.capture_command("Stop", false, false);
+    let doc = &s.app.docs[0];
+    assert_eq!(doc.sel, [0, doc.snap.a.len()]);
+    assert_eq!(doc.pos, doc.sel[1]);
+    assert_eq!(doc.snap.a.format, "pcm_s24le");
+    assert_eq!((doc.snap.a.sr, doc.snap.a.ch), (48000, 1));
+}
+
+#[test]
+fn rack_save_and_favorite_controls() {
+    let mut s = Screen::new();
+    s.app.dispatch("Add Gain");
+    s.click(223., 350.);
+    assert_eq!(s.app.popup, "Rack presets");
+    assert!(!s.app.desk.star);
+    s.app.popup.clear();
+    s.app.desk.rack_name = "Test".into();
+    s.app
+        .prefs
+        .racks
+        .insert("Test".into(), s.app.prefs.rack.clone());
+    s.draw(vec![]);
+    s.click(284., 350.);
+    assert!(s.app.prefs.favorite_racks.contains("Test"));
+    s.click(250., 350.);
+    assert_eq!(s.app.popup, "Delete rack preset?");
+}
+
+#[test]
+#[ignore = "requires a microphone, records into a disposable waveform"]
+fn live_input_overwrite() {
+    let mut s=Screen::new();
+    s.app.docs[0].pos=12000;
+    s.app.dispatch("Record");
+    assert!(s.app.popup.is_empty(),"{}",s.app.report);
+    std::thread::sleep(Duration::from_millis(400));
+    s.draw(vec![]);
+    s.app.capture_command("Stop",false,false);
+    assert_eq!(s.app.docs.len(),1);
+    let doc=&mut s.app.docs[0];
+    assert_eq!(doc.sel[0],12000);
+    assert!(doc.sel[1]>12000);
+    assert_eq!(doc.snap.a.x[23999],0.1);
+    doc.undo(false).unwrap();
+    assert_eq!(doc.snap.a.len(),48000);
+    assert_eq!(doc.snap.a.x[24000],0.1);
+}
+
+#[test]
+fn ruler_click_preserves_region(){
+    let mut s=Screen::new();
+    s.app.docs[0].sel=[4000,10000];
+    s.click(810.,194.);
+    assert_eq!(s.app.docs[0].sel,[4000,10000]);
+    assert!(s.app.docs[0].pos>10000);
 }
