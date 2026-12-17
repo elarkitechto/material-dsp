@@ -9,8 +9,8 @@ if [[ $# != 0 ]]; then
     fi
     MENTA_PATCH=$(tr -d '\r\n' < build-number.txt)
     [[ $MENTA_PATCH =~ ^[1-9][0-9]{0,4}$ && $MENTA_PATCH -le 65535 ]]
-    grep -Fxq "## 0.1.$MENTA_PATCH Â· $2" <(tr -d '\r' < CHANGELOG.md)
-    # No etiquetar cambios pendientes con la versiÃ³n anterior.
+    grep -Fxq "## 0.1.$MENTA_PATCH · $2" <(tr -d '\r' < CHANGELOG.md)
+    # No etiquetar cambios pendientes con la versión anterior.
     if tr -d '\r' < CHANGELOG.md | sed -n '/^## Unreleased$/,/^## 0[.]/p' | grep -E '^-' >/dev/null; then
         echo "Unreleased changes found" >&2
         exit 1
