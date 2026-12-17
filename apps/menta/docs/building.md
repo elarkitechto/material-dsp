@@ -30,3 +30,9 @@ For a local ad hoc signed application archive, run bash build-macos.sh. The outp
 Development builds show 0.1.0. For a numbered Windows delivery, close Menta and run ./build.ps1. This tests, builds and updates Menta/Menta.exe and an existing pinned installation. It advances build-number.txt on success. Record the version and date in CHANGELOG.md. Use bash build-macos.sh --paired YYYY-MM-DD only for the corresponding unchanged release.
 
 Ordinary builds and tests never reserve a release number. Ignored tests require additional devices, software or local audio. Inspect their annotations before opting in.
+
+## Paired GitHub packages
+
+Push a release branch named `release/menta-0.1.N` after recording the Windows build number and its date in the changelog. The Menta workflow uses the recorded number and date for both platforms. A manual workflow run also builds the recorded version. Use it only on the corresponding release commit. Ordinary pushes and pull requests test development builds.
+
+Download both workflow artifacts and extract the outer archives. Attach the inner ZIP files to a draft with tag `menta-v0.1.N` targeting the tested commit. Verify the version in About, test playback and export on disposable audio, and include SHA-256 checksums before publishing. The macOS package uses ad hoc signing. MP3 export on Apple Silicon requires Homebrew LAME (`brew install lame`).

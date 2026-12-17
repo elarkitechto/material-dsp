@@ -37,7 +37,7 @@ cp ../../vendor/cpal/LICENSE "$contents/Resources/CPAL-LICENSE.txt"
 for license in LICENSE-APACHE LICENSE-MIT; do
     cp "../../vendor/plughost-helper/$license" "$contents/Resources/plughost-helper-$license.txt"
 done
-cp assets/*.txt "$contents/Resources/"
+cp assets/*.txt assets/Symphonia-0.5.5-menta1.zip "$contents/Resources/"
 for n in 16 32 128 256 512; do
     for scale in 1 2; do
         size=$((n * scale))

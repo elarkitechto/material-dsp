@@ -57,6 +57,12 @@ jobs:
             Copy-Item crates/audio-engine/LICENSE Menta/audio-engine-LICENSE.txt
             Copy-Item vendor/cpal/LICENSE Menta/CPAL-LICENSE.txt
             foreach ($id in 'MIT','APACHE') { Copy-Item "vendor/plughost-helper/LICENSE-$id" "Menta/plughost-helper-LICENSE-$id.txt" }
+            New-Item -ItemType Directory Menta/ASIO
+            foreach ($part in 'common','host','LICENSE.txt','CMakeLists.txt') {
+              Copy-Item (Join-Path $env:CPAL_ASIO_DIR $part) Menta/ASIO -Recurse
+            }
+            "ASIO SDK 2.3.5 by Steinberg Media Technologies GmbH, used under GPL version 3. See GPL-3.0.txt." | Set-Content Menta/ASIO-NOTICE.txt
+            "https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA" | Set-Content Menta/SOURCE.txt
             Compress-Archive Menta "Menta-0.1.$patch-Windows-x64.zip"
           }
           git diff --exit-code HEAD -- Cargo.lock apps/menta/build-number.txt
