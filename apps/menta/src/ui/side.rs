@@ -52,51 +52,11 @@ impl App {
                         "Frames",
                     ];
                     let widths = [190. + e, 102., 100., 80., 120., 420., 110., 110., 95.];
-                    let hidden = &mut self.prefs.hidden_columns;
-                    let ids: Vec<_> = (0..labels.len())
-                        .filter(|&i| !hidden.iter().any(|h| h == labels[i]))
-                        .collect();
-                    let mut files: Vec<_> = ids.iter().map(|&i| {
-                        let key = Id::new(("files-column", i));
-                        (widths[i] + ui.data(|data| data.get_temp::<f32>(key)).unwrap_or(0.)).max(48.)
-                    }).collect();
-                    let width = files.iter().sum();
-                    let head = ui.allocate_space(vec2(width, 24.)).1;
-                    row(
-                        ui,
-                        head,
-                        &files,
-                        &ids.iter().map(|&i| labels[i]).collect::<Vec<_>>(),
-                        true,
-                        false,
-                    );
-                    hit(ui, head).context_menu(|u| {
-                        for label in &labels[1..] {
-                            let mut show = !hidden.iter().any(|v| v == label);
-                            if u.checkbox(&mut show, *label).changed() {
-                                if show {
-                                    hidden.retain(|v| v != label)
-                                } else {
-                                    hidden.push(label.to_string())
-                                }
-                            }
-                        }
-                    });
-                    let mut edge = head.left();
-                    for (&i, size) in ids.iter().zip(&mut files) {
-                        edge += *size;
-                        let key = Id::new(("files-column", i));
-                        let grip = ui.interact(rect(edge-3., head.top(), 6., 24.), key, Sense::click_and_drag())
-                            .on_hover_cursor(CursorIcon::ResizeHorizontal);
-                        if grip.double_clicked() {
-                            let target=self.docs.iter().chain(&self.tray).map(|doc|file_cells(doc)[i].clone()).chain(std::iter::once(labels[i].to_owned())).map(|v|cell_width(ui,&v)).fold(48f32,f32::max);
-                            ui.data_mut(|data| data.insert_temp(key,target-widths[i]));
-                        } else if grip.dragged() {
-                            let shift = (*size + grip.drag_delta().x).clamp(48., 1200.) - widths[i];
-                            ui.data_mut(|data| data.insert_temp(key, shift));
-                        }
-                    }
-                    for (i, d) in self.docs.iter().chain(&self.tray).enumerate() {
+                    let (files,sort)=header(ui,&mut self.prefs.hidden_columns,"files",None,&labels,&widths);
+                    let width=files.iter().sum();
+                    let docs:Vec<_>=self.docs.iter().chain(&self.tray).collect();
+                    for i in sort.files(&docs) {
+                        let d=docs[i];
                         if !d.name().to_lowercase().contains(&filter) {
                             continue;
                         }
@@ -106,7 +66,7 @@ impl App {
                             ui,
                             r,
                             &files,
-                            &ids.iter().map(|&i| cells[i].as_str()).collect::<Vec<_>>(),
+                            &cells.iter().map(String::as_str).collect::<Vec<_>>(),
                             false,
                             i == self.desk.file_row.unwrap_or(self.idx),
                         );
@@ -742,24 +702,49 @@ impl App {
             end - 174.
         };
         let rr = rect(dx + 8., y + 60., 292. + e, 24.);
-        let cols = if self.batch {
-            columns(u, "batch", rr, [217. + e, 75.]).to_vec()
+        let (widths, sort) = if self.batch {
+            header(
+                u,
+                &mut self.prefs.hidden_columns,
+                "batch",
+                Some(rr),
+                &["File", "Status"],
+                &[217. + e, 75.],
+            )
         } else {
-            columns(u, "queue", rr, [138. + e, 46., 48., 60.]).to_vec()
+            header(
+                u,
+                &mut self.prefs.hidden_columns,
+                "queue",
+                Some(rr),
+                &["File", "LUFS", "dBTP", "Status"],
+                &[138. + e, 46., 48., 60.],
+            )
         };
-        let cols = cols.as_slice();
-        row(
-            u,
-            rect(dx + 8., y + 60., 292. + e, 24.),
-            cols,
-            if self.batch {
-                &["File", "Status"]
+        let cols = widths.as_slice();
+        let status = |d: &Doc| {
+            if !d.queues[q].included {
+                "Skip"
+            } else if self.batch || d.stats.is_some() {
+                "Ready"
             } else {
-                &["File", "LUFS", "dBTP", "Status"]
-            },
-            true,
-            false,
-        );
+                "Queued"
+            }
+        };
+        let order = sort.indices(self.lists[q].len(), |c, i, j| {
+            let (a, b) = (&self.lists[q][i], &self.lists[q][j]);
+            if c == 0 {
+                alpha(&a.name(), &b.name())
+            } else if c == cols.len() - 1 {
+                status(a).cmp(status(b))
+            } else {
+                let value = |d: &Doc| {
+                    d.stats
+                        .map_or(f32::NEG_INFINITY, |s| if c == 1 { s.lufs } else { s.tp })
+                };
+                value(a).total_cmp(&value(b))
+            }
+        });
         let mut table = child(
             u,
             rect(dx + 8., y + 84., 292. + e, settings - y - 85.),
@@ -778,7 +763,8 @@ impl App {
             );
         }
         ScrollArea::vertical().show(&mut table, |ui| {
-            for (i, d) in self.lists[q].iter_mut().enumerate() {
+            for i in order {
+                let d=&mut self.lists[q][i];
                 if !d.queues[q].present
                     || !d
                         .name()
@@ -788,13 +774,7 @@ impl App {
                     continue;
                 }
                 let r = ui.allocate_space(vec2(292. + e, 24.)).1;
-                let state = if !d.queues[q].included {
-                    "Skip"
-                } else if self.batch || d.stats.is_some() {
-                    "Ready"
-                } else {
-                    "Queued"
-                };
+                let state=status(d);
                 let name = d.name();
                 let l = d.stats.map_or("—".into(), |s| format!("{:.1}", s.lufs));
                 let tp = d.stats.map_or("—".into(), |s| format!("{:.1}", db(s.tp)));
@@ -808,7 +788,7 @@ impl App {
                 if response.clicked() {
                     if response
                         .interact_pointer_pos()
-                        .is_some_and(|p| p.x >= r.right() - cols.last().unwrap())
+                        .is_some_and(|p| *cols.last().unwrap()>0. && p.x >= r.right() - cols.last().unwrap())
                     {
                         d.queues[q].included = !d.queues[q].included;
                     } else {
@@ -829,38 +809,16 @@ impl App {
         });
         block(u, rect(dx + 8., settings, 292. + e, 1.), GRID);
         if self.batch {
-            txt(u, rect(dx + 12., settings + 6., 60., 24.), "Preset", DIM);
-            let res = button(
-                u,
-                rect(dx + 76., settings + 6., 220. + e, 24.),
-                if self.desk.preset.is_empty() {
-                    "Current settings"
-                } else {
-                    &self.desk.preset
-                },
-                true,
-            );
+            txt(u, rect(dx + 12., settings + 6., 60., 24.), "Favorite", DIM);
+            let res = button(u,rect(dx + 76.,settings + 6.,220.+e,24.),
+                if self.desk.batch_recipe.is_empty() {"None"} else {&self.desk.batch_recipe},true);
             Popup::menu(&res).show(|p| {
-                for (k, v) in &self.prefs.exports {
-                    if p.button(k).clicked() {
-                        self.prefs.export = v.clone();
-                        self.desk.preset = k.clone();
-                        p.close();
-                    }
+                p.selectable_value(&mut self.desk.batch_recipe,String::new(),"None");
+                for key in self.prefs.favorites() {
+                    p.selectable_value(&mut self.desk.batch_recipe,key.clone(),key);
                 }
-                if p.add_enabled(
-                    can_export,
-                    Button::new(RichText::new("Manage presets…").color(if can_export {
-                        INK
-                    } else {
-                        QUIET
-                    })),
-                )
-                .clicked()
-                {
-                    *cmd = export.into();
-                    p.close();
-                }
+                p.separator();
+                if p.button("Edit favorites…").clicked(){*cmd="Favorites".into();p.close();}
             });
             if action_button(
                 u,
@@ -989,35 +947,60 @@ impl App {
             .id_salt("markers-scroll")
             .show(&mut list, |ui| {
                 let width = area.width().max(635.);
-                let header = ui.allocate_space(vec2(width, 24.)).1;
-                let sizes = columns(
+                let (sizes, sort) = header(
                     ui,
-                    "marker-cols",
-                    header,
-                    [136., 86., 86., 86., 95., width - 489.],
-                );
-                row(
-                    ui,
-                    header,
-                    &sizes,
+                    &mut self.prefs.hidden_columns,
+                    "markers",
+                    None,
                     &["Name", "Start", "End", "Duration", "Type", "Description"],
-                    true,
-                    false,
+                    &[136., 86., 86., 86., 95., width - 489.],
                 );
+                let width = sizes.iter().sum();
                 let Some(d) = self.docs.get_mut(self.idx) else {
                     return;
                 };
                 let sr = d.snap.a.sr;
                 let len = d.snap.a.len();
                 let mut next = d.snap.clone();
-                for (i, m) in next.a.marks.iter_mut().enumerate() {
-                    if !m.name.to_lowercase().contains(filter)
-                        && !m.description.to_lowercase().contains(filter)
+                let order = sort.indices(next.a.marks.len(), |c, i, j| {
+                    let (a, b) = (&next.a.marks[i], &next.a.marks[j]);
+                    match c {
+                        0 => alpha(&a.name, &b.name),
+                        1 => a.start.cmp(&b.start),
+                        2 => (a.start + a.duration).cmp(&(b.start + b.duration)),
+                        3 => a.duration.cmp(&b.duration),
+                        4 => b.cd.cmp(&a.cd),
+                        _ => alpha(&a.description, &b.description),
+                    }
+                });
+                for i in order {
+                    let m = &mut next.a.marks[i];
+                    if !m.name.to_lowercase().contains(filter) && !m.description.to_lowercase().contains(filter)
                     {
                         continue;
                     }
                     let r = ui.allocate_space(vec2(width, 24.)).1;
                     row(ui, r, &sizes, &[""; 6], false, m.start == d.pos);
+                    let key = Id::new(("measure-table", r.left().round() as i32, sizes.len()));
+                    let fields = [
+                        format!("    {}", m.name),
+                        time(m.start, sr),
+                        time(m.start + m.duration, sr),
+                        format!("{:.3} s", m.duration as f64 / sr as f64),
+                        if m.cd {
+                            "CD Track".into()
+                        } else {
+                            "Cue".into()
+                        },
+                        m.description.clone(),
+                    ];
+                    let measured = fields.map(|s| cell_width(ui, &s) + 8.);
+                    ui.data_mut(|data| {
+                        let v = data.get_temp_mut_or_default::<Vec<f32>>(key);
+                        for (w, t) in v.iter_mut().zip(measured) {
+                            *w = w.max(t);
+                        }
+                    });
                     let cell = |n: usize| {
                         rect(
                             r.left() + sizes[..n].iter().sum::<f32>(),
@@ -1047,6 +1030,9 @@ impl App {
                             "description",
                         ),
                     ] {
+                        if id == "description" && sizes[5] == 0. {
+                            continue;
+                        }
                         changed |= ui
                             .put(
                                 field,
@@ -1058,27 +1044,47 @@ impl App {
                             )
                             .changed();
                     }
+                    let selected_range = m.duration > 0 && d.sel == [m.start, m.start + m.duration];
                     let mut end = m.start + m.duration;
-                    if time_value(
-                        ui,
-                        cell(1),
-                        &mut m.start,
-                        len - m.duration,
-                        sr,
-                        self.desk.samples,
-                        M,
-                    ) {
+                    if sizes[1] > 0.
+                        && time_value(
+                            ui,
+                            cell(1),
+                            &mut m.start,
+                            len - m.duration,
+                            sr,
+                            self.desk.samples,
+                            M,
+                        )
+                    {
                         changed = true;
                         end = m.start + m.duration;
                     }
-                    if time_value(ui, cell(2), &mut end, len, sr, self.desk.samples, M) {
+                    if sizes[2] > 0. && time_value(ui, cell(2), &mut end, len, sr, self.desk.samples, M) {
                         m.duration = end.saturating_sub(m.start);
                         changed = true;
                     }
-                    let mut seconds=m.duration as f64/sr as f64;
-                    if numeric(ui,cell(3),DragValue::new(&mut seconds).speed(1.).fixed_decimals(3).suffix(" s").range(0.0..=(len-m.start) as f64/sr as f64)).changed(){
-                        m.duration=((seconds*sr as f64).round() as usize).min(len-m.start);
-                        changed=true;
+                    let mut seconds = m.duration as f64 / sr as f64;
+                    if sizes[3] > 0.
+                        && numeric(
+                            ui,
+                            cell(3),
+                            DragValue::new(&mut seconds)
+                                .speed(0.1)
+                                .fixed_decimals(3)
+                                .suffix(" s")
+                                .range(0.0..=(len - m.start) as f64 / sr as f64),
+                        )
+                        .changed()
+                    {
+                        m.duration = ((seconds * sr as f64).round() as usize).min(len - m.start);
+                        changed = true;
+                    }
+                    if selected_range {
+                        d.sel = [m.start, m.start + m.duration];
+                    }
+                    if sizes[4] == 0. {
+                        continue;
                     }
                     let resp = button(
                         ui,

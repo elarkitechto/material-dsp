@@ -147,7 +147,7 @@ impl App {
                 let [l, h] = *range;
                 for (j, mut t) in [l, h, h - l].into_iter().enumerate() {
                     let rr = rect(x + 72. + 74. * j as f32, yy, 68., 22.);
-                    if time_value(
+                    if selection_time_value(
                         u,
                         rr,
                         &mut t,
@@ -158,10 +158,10 @@ impl App {
                     ) {
                         *range = match j {
                             0 => {
-                                let start = t.min(n - i);
-                                [start, h.max(start + i)]
+                                let start = t.min(n.saturating_sub(i));
+                                [start, h.max(start + i).min(n)]
                             }
-                            1 => [l, t.max(l + i)],
+                            1 => [l, t.max(l + i).min(n)],
                             _ => [l, (l + t.max(i)).min(n)],
                         };
                         if i == 0 {

@@ -48,6 +48,7 @@ fn main() {
     };
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("about.rgba"), render(512)).unwrap();
     fs::write(out.join("mark.rgba"), render(128)).unwrap();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

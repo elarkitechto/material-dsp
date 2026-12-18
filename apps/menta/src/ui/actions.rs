@@ -132,6 +132,7 @@ impl App {
             }
             "Preferences" => {
                 d.inputs=None; d.draft = self.prefs.options.clone();
+                d.hardware_error.clear();
                 d.cache_info = None;
                 d.ram = None;
                 d.cache_error.clear();
@@ -473,41 +474,22 @@ impl App {
                 });
                 let query = self.desk.plugin_search.trim().to_lowercase();
                 let w = (u.available_width() - 16.).max(580.);
-                let edges = [0., 60., w * 0.39, w * 0.59, w * 0.76, w];
-                let row = |u: &mut Ui, values: [&str; 5], header: bool| {
-                    let (r, _) = u.allocate_exact_size(vec2(w, 21.), Sense::hover());
-                    if header {
-                        block(u, r, RAISED);
-                    }
-                    for (i, value) in values.into_iter().enumerate() {
-                        let cell = rect(
-                            r.left() + edges[i] + 5.,
-                            r.top(),
-                            edges[i + 1] - edges[i] - 10.,
-                            r.height(),
-                        );
-                        if !value.is_empty() {
-                            let mut job = eframe::egui::text::LayoutJob::simple_singleline(
-                                value.into(),
-                                FontId::proportional(11.),
-                                if header || i != 1 { DIM } else { INK },
-                            );
-                            job.wrap.max_width = cell.width();
-                            job.wrap.max_rows = 1;
-                            let galley = u.painter().layout_job(job);
-                            let y = cell.center().y - galley.size().y * 0.5;
-                            u.painter()
-                                .with_clip_rect(cell.intersect(u.clip_rect()))
-                                .galley(pos2(cell.left(), y), galley, INK);
-                            if !header {
-                                u.interact(cell, u.id().with(i), Sense::hover())
-                                    .on_hover_text(value);
-                            }
+                let head=u.allocate_space(vec2(w,24.)).1;
+                let (cols,sort)=header(u,&mut self.prefs.hidden_columns,"plugins",Some(head),
+                    &["Name","Enabled","Vendor","Type","Path"],&[w*0.39-72.,72.,w*0.20,w*0.17,w*0.24]);
+                let order=sort.indices(self.prefs.catalog.len(),|c,i,j|{
+                    let (a,b)=(&self.prefs.catalog[i],&self.prefs.catalog[j]);
+                    match c {
+                        0=>alpha(&a.file_stem().unwrap_or_default().to_string_lossy(),&b.file_stem().unwrap_or_default().to_string_lossy()),
+                        1=>self.prefs.disabled.contains(b).cmp(&self.prefs.disabled.contains(a)),
+                        2|3=>{
+                            let info=|n:usize|self.prefs.groups.get(&self.prefs.catalog[n])
+                                .map(|(v,t)|if c==2 {v.as_str()}else{t.as_str()}).unwrap_or_default();
+                            alpha(info(i),info(j))
                         }
+                        _=>alpha(&a.to_string_lossy(),&b.to_string_lossy())
                     }
-                    r
-                };
-                row(u, ["Enabled", "Name", "Vendor", "Type", "Path"], true);
+                });
                 Frame::new().fill(BG).show(u, |u| {
                     ScrollArea::vertical()
                         .id_salt("effects")
@@ -516,7 +498,8 @@ impl App {
                         .show(u, |u| {
                             u.spacing_mut().item_spacing.y = 0.;
                             let mut count = 0;
-                            for path in &self.prefs.catalog {
+                            for index in order {
+                                let path=&self.prefs.catalog[index];
                                 let name = path.file_stem().unwrap_or_default().to_string_lossy();
                                 let (vendor, kind) = self
                                     .prefs
@@ -533,14 +516,21 @@ impl App {
                                 }
                                 count += 1;
                                 u.push_id(path, |u| {
-                                    let r = row(
-                                        u,
-                                        ["", name.as_ref(), vendor, kind, &path.to_string_lossy()],
-                                        false,
-                                    );
+                                    let r=u.allocate_space(vec2(w,21.)).1;
+                                    let path_text=path.to_string_lossy();
+                                    let cells=[name.as_ref(),"",vendor,kind,path_text.as_ref()];
+                                    row(u,r,&cols,&cells,false,false);
                                     if u.is_rect_visible(r) {
+                                        let mut x=r.left();
+                                        for (i,&width) in cols.iter().enumerate(){
+                                            if width>0. && i!=1 {
+                                                u.interact(rect(x,r.top(),width,r.height()),u.id().with(i),Sense::hover()).on_hover_text(cells[i]);
+                                            }
+                                            x+=width;
+                                        }
+                                        if cols[1]==0. {return;}
                                         let mut enabled = !self.prefs.disabled.contains(path);
-                                        let check = rect(r.left() + 18., r.top() + 1., 20., 19.);
+                                        let check = rect(r.left()+cols[0]+cols[1]/2.-10.,r.top()+1.,20.,19.);
                                         if u.place(check, Checkbox::without_text(&mut enabled))
                                             .changed()
                                         {

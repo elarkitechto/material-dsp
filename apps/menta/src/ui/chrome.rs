@@ -151,33 +151,6 @@ impl App {
             popup.id(Id::new(("main-menu", name))).show(|p| {
                 menu_style(p);
                 let first_row = p.cursor().top();
-                if *name == "Favorites" {
-                    for key in &self.prefs.favorite_racks {
-                        if let Some(rack) = self.prefs.racks.get(key)
-                            && p.button(format!("Rack · {key}")).clicked()
-                        {
-                            self.desk.rack_name = key.clone();
-                            self.prefs.rack = rack.clone();
-                            self.preview = None;
-                            p.close();
-                        }
-                    }
-                    for key in self
-                        .prefs
-                        .actions
-                        .keys()
-                        .chain(self.prefs.fx_favorites.keys())
-                    {
-                        if p.add_enabled(self.command_available("Run"), Button::new(key))
-                            .clicked()
-                        {
-                            self.action = key.clone();
-                            *cmd = "Run".into();
-                            p.close();
-                        }
-                    }
-                    if p.cursor().top() > first_row { p.separator(); }
-                }
                 if *name == "View" {
                     ruler::time_menu(p, &mut self.desk, cmd, !self.docs.is_empty());
                     p.separator();
@@ -344,33 +317,55 @@ impl App {
             }
             if icon(u,x,TITLE_HEIGHT+28.,name,false).clicked(){*cmd=name.into();}
         }
-        let x = w - 550.;
-        if w>=1030. {
-        txt(
-            u,
-            rect(x - 55., TITLE_HEIGHT + 30., 54., 24.),
-            "Favorite",
-            QUIET,
-        );
-        let action = if self.action.is_empty() {
-            "Add marker"
+        let compact = w < 1040.;
+        let x = if compact { w - 380. } else { w - 550. };
+        if !compact {
+            txt(
+                u,
+                rect(x - 60., TITLE_HEIGHT + 30., 58., 24.),
+                "Favorites",
+                QUIET,
+            );
+        }
+        let recording = self.recording_favorite;
+        let steps = self
+            .take
+            .iter()
+            .filter(|s| {
+                !matches!(
+                    s,
+                    FavoriteStep::Selection(..) | FavoriteStep::Cursor(..) | FavoriteStep::Whole
+                )
+            })
+            .count();
+        let count = if steps == 1 {
+            "1 step".to_owned()
+        } else {
+            format!("{steps} steps")
+        };
+        let label = if recording {
+            count.as_str()
+        } else if self.action.is_empty() {
+            if compact { "Favorites" } else { "Select…" }
         } else {
             &self.action
         };
-        let res = button(u, rect(x, TITLE_HEIGHT + 30., 110., 24.), action, true);
+        let res = button(u, rect(x, TITLE_HEIGHT + 30., 94., 24.), label, true);
         Popup::menu(&res).show(|p| {
-            if p.button("Add marker").clicked() {
-                self.action.clear();
-                p.close();
+            for key in self.prefs.favorites() {
+                if p.selectable_label(self.action == *key, key).clicked() {
+                    self.action = key.clone();
+                    p.close();
+                }
             }
-            for k in self
-                .prefs
-                .actions
-                .keys()
-                .chain(self.prefs.fx_favorites.keys())
-            {
-                if p.button(k).clicked() {
-                    self.action = k.clone();
+            p.separator();
+            for key in &self.prefs.favorite_racks {
+                if let Some(rack) = self.prefs.racks.get(key)
+                    && p.button(format!("Rack · {key}")).clicked()
+                {
+                    self.desk.rack_name = key.clone();
+                    self.prefs.rack = rack.clone();
+                    self.preview = None;
                     p.close();
                 }
             }
@@ -378,24 +373,65 @@ impl App {
                 *cmd = "Favorites".into();
                 p.close();
             }
-        });
-        if action_button(
-            u,
-            rect(x + 114., TITLE_HEIGHT + 30., 48., 24.),
-            "Run",
-            self.command_available("Run"),
-        ) {
-            *cmd = if self.action.is_empty() {
-                "Add marker"
-            } else {
-                "Run"
+            if !recording && !self.take.is_empty() && p.button("Save recording…").clicked() {
+                self.popup = "Save favorite".into();
+                p.close();
             }
-            .into();
+        });
+        if !recording && action_button(
+            u,
+            rect(x + 97., TITLE_HEIGHT + 30., 39., 24.),
+            "Run",
+            !recording && !self.action.is_empty() && self.command_available("Run"),
+        ) {
+            *cmd = "Run".into();
         }
+        let r = if recording {
+            rect(x + 97., TITLE_HEIGHT + 30., 66., 24.)
+        } else {
+            rect(x + 139., TITLE_HEIGHT + 30., 24., 24.)
+        };
+        let toggle = hit(u, r).on_hover_text(if recording {
+            "Stop recording favorite"
+        } else {
+            "Record favorite"
+        });
+        fill(
+            u,
+            r,
+            if toggle.hovered() || recording {
+                RAISED
+            } else {
+                FIELD
+            },
+        );
+        if recording {
+            fill(u, r, if toggle.hovered() { RED } else { RED.gamma_multiply(0.28) });
+            fill(u, Rect::from_center_size(r.left_center()+vec2(13.,0.), Vec2::splat(10.)), Color32::WHITE);
+            txt(u,r.with_min_x(r.left()+22.),"Stop",Color32::WHITE);
+        } else {
+            u.painter()
+                .circle_filled(r.center(), 5., if self.docs.is_empty() { QUIET } else { M });
+        }
+        if toggle.clicked() && self.job.is_none() && (recording || !self.docs.is_empty()) {
+            if recording {
+                self.recording_favorite = false;
+                if self.take.is_empty() {
+                    self.status = "No operations recorded".into();
+                } else {
+                    self.name.clear();
+                    self.popup = "Save favorite".into();
+                }
+            } else if !self.take.is_empty() {
+                self.popup = "Save favorite".into();
+            } else {
+                self.recording_favorite = true;
+                self.status = "Recording favorite".into();
+            }
         }
         let d=&mut self.desk;
-        let center=(w*0.5-104.).min(if w>=1030. {w-824.}else{w-595.}).max(210.);
-        for (i,label,g) in [(false,"Waveform","Waveform view"),(true,"Spectrum","Frequency Analysis")] {
+        let center=(w*0.5-104.).min(if compact {w-595.}else{w-824.}).max(210.);
+        for (i,label,g) in [(false,"Waveform","Waveform view"),(true,"Spectrum","chart-no-axes-combined")] {
             let b=rect(center+if i {106.}else{0.},TITLE_HEIGHT+29.,104.,26.);
             let active=d.freq==i;
             let resp=hit(u,b);
@@ -406,11 +442,12 @@ impl App {
             if resp.clicked() && (!i || !self.docs.is_empty()) {d.freq=i;self.spectrum.clear();}
         }
         if icon(u,w-32.,TITLE_HEIGHT+28.,"Preferences",false).clicked(){*cmd="Preferences".into();}
-        if icon(u, w - 380., TITLE_HEIGHT + 28., "Show Levels", !d.no_levels).clicked() {
+        let shift=if compact {170.}else{0.};
+        if icon(u, w - 380.+shift, TITLE_HEIGHT + 28., "Show Levels", !d.no_levels).clicked() {
             d.full_editor = false;
             d.no_levels = !d.no_levels;
         }
-        if icon(u, w - 352., TITLE_HEIGHT + 28., "Show Selection", !d.no_sel).clicked() {
+        if icon(u, w - 352.+shift, TITLE_HEIGHT + 28., "Show Selection", !d.no_sel).clicked() {
             d.full_editor = false;
             d.no_sel = !d.no_sel;
         }
@@ -422,13 +459,17 @@ impl App {
             d.full_editor = false;
             d.right = !d.right;
         }
-        let r = rect(w - 312., TITLE_HEIGHT + 30., 208., 24.);
+        if compact && hit(u,rect(w-142.,TITLE_HEIGHT+30.,34.,24.)).clicked(){d.find=true;}
+        let expanded=compact && (d.find || u.memory(|m|m.has_focus(Id::new("command-field"))));
+        let shift=if expanded {0.}else{shift};
+        let r = rect(w - 312.+shift, TITLE_HEIGHT + 30., 208.-shift, 24.);
         fill(u, r, FIELD);
         glyph(u.painter(), r.left_center() + vec2(16., 0.), "Search", DIM);
+        if compact && !expanded {return;}
         let edit = u.put(
-            rect(r.left() + 30., r.top() + 2., 172., 20.),
+            rect(r.left() + 30., r.top() + 2., 172.-shift, 20.),
             singleline(&mut self.command)
-                .id_salt("command-field")
+                .id(Id::new("command-field"))
                 .frame(Frame::NONE)
                 .hint_text("Find command…"),
         );
@@ -436,7 +477,7 @@ impl App {
             edit.request_focus();
             d.find = false;
         }
-        if self.command.is_empty() && !edit.has_focus() {
+        if !compact && self.command.is_empty() && !edit.has_focus() {
             text(
                 u,
                 r.shrink2(vec2(8., 0.)),

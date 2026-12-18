@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.1.55 · 2026-12-17
+
+- Bundle the LAME encoder with Menta for macOS. MP3 export works without a separate installation.
+- Snap both ends of a moving marker range to nearby cuts. Resize adjacent ranges independently.
+- Open driver-specific settings from Audio Hardware on Windows. Drag time values in 0.1-second steps while retaining precise keyboard entry.
+
+## 0.1.54 · 2026-12-17
+
+- Record favorite edits and replay them on one file or a batch.
+- Sort tables, choose visible columns and resize marker ranges on the ruler.
+- Refine Preferences, the spectrum display and the About panel.
+
 ## 0.1.53 · 2026-12-17
 
 - Record from the cursor with undo, live waveform and level feedback, pause and resume, and input and output channel mapping.

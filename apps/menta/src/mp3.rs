@@ -41,6 +41,10 @@ fn library_path() -> Option<PathBuf> {
     }
     let beside = std::env::current_exe().ok()?.with_file_name(name);
     #[cfg(target_os = "macos")]
+    if beside.parent()?.file_name()? == "MacOS" {
+        return Some(beside.parent()?.parent()?.join("Frameworks").join(name));
+    }
+    #[cfg(target_os = "macos")]
     if !beside.is_file() {
         // Finder no hereda el PATH de la terminal. Usar el prefijo de Apple Silicon.
         return Some(PathBuf::from("/opt/homebrew/opt/lame/lib").join(name));

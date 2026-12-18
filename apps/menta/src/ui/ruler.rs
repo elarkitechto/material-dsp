@@ -126,6 +126,40 @@ pub(super) fn snap(
         _ => i,
     }
 }
+/// Return the new start when moving a marker, or the new end when resizing.
+/// Compare both edges of a moving range without changing its duration.
+pub(super) fn marker_snap(
+    audio: &Audio,
+    index: usize,
+    proposed: usize,
+    resize: bool,
+    mode: usize,
+    ticks: (usize, usize),
+    radius: usize,
+) -> usize {
+    let marker = &audio.marks[index];
+    let n = audio.len();
+    let (min, length) = if resize {
+        (marker.start.saturating_add(1).min(n), 0)
+    } else {
+        (0, marker.duration.min(n))
+    };
+    let max = n - length;
+    let proposed = proposed.clamp(min, max);
+    if mode != 0 {
+        return snap(proposed, audio, mode, ticks.0, ticks.1, radius).clamp(min, max);
+    }
+    audio.marks.iter().enumerate()
+        .filter(|(i, _)| *i != index)
+        .flat_map(|(_, m)| [m.start, m.start + m.duration])
+        .chain([0, n])
+        .flat_map(|edge| [Some(edge), edge.checked_sub(length)])
+        .flatten()
+        .filter(|&start| (min..=max).contains(&start) && start.abs_diff(proposed) <= radius)
+        .min_by_key(|&start| start.abs_diff(proposed))
+        .unwrap_or(proposed)
+}
+
 pub(super) fn snapping(u: &mut Ui, desk: &mut Desk) {
     u.menu_button("Snapping", |p| {
         super::chrome::menu_style(p);

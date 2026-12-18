@@ -94,7 +94,7 @@ pub(super) fn glyph(p: &Painter, center: Pos2, name: &str, c: Color32) {
             .iter()
             .map(|v| {
                 let mut d = *v - vec2(12., 12.);
-                if name == "Fade out" {
+                if matches!(name,"Fade out" | "chart-no-axes-combined") {
                     d.x = -d.x;
                 }
                 center + d * (size / 24.)
@@ -349,6 +349,7 @@ pub(super) fn row(u: &Ui, r: Rect, widths: &[f32], cells: &[&str], header: bool,
     let mut x = r.left();
     for (i, (&width, t)) in widths.iter().zip(cells).enumerate() {
         if header {sizes[i]=0.;}
+        if width<=0. {continue;}
         sizes[i]=sizes[i].max(cell_width(u,t));
         if i > 0 && header {
             block(u, rect(x, r.top() + 4., 1., 16.), GRID);
@@ -387,47 +388,6 @@ fn icons_parse() {
     }
 }
 
-pub(super) fn columns<const N: usize>(
-    u: &mut Ui,
-    id: &str,
-    r: Rect,
-    default: [f32; N],
-) -> [f32; N] {
-    let key = Id::new(("columns", id));
-    let mut v = u.data(|d| d.get_temp::<[f32; N]>(key)).unwrap_or(default);
-    let diff = default.iter().sum::<f32>() - v.iter().sum::<f32>();
-    v[0] += diff;
-    if v[0] < 32. {
-        v = default;
-    }
-    let mut x = r.left();
-    for i in 0..N - 1 {
-        x += v[i];
-        let grip = u
-            .interact(
-                rect(x - 4., r.top() + 2., 8., 20.),
-                key.with(i),
-                Sense::click_and_drag(),
-            )
-            .on_hover_cursor(CursorIcon::ResizeHorizontal);
-        if grip.dragged() {
-            let delta = grip.drag_delta().x.clamp(32. - v[i], v[i + 1] - 32.);
-            v[i] += delta;
-            v[i + 1] -= delta;
-        }
-        if grip.double_clicked() {
-            let measure=Id::new(("measure-table",r.left().round() as i32,N));
-            if let Some(sizes)=u.data(|d|d.get_temp::<Vec<f32>>(measure)){
-                let total=v[i]+v[i+1];
-                v[i]=sizes[i].clamp(32.,(total-32.).max(32.));
-                v[i+1]=total-v[i];
-            }
-        }
-    }
-    u.data_mut(|d| d.insert_temp(key, v));
-    v
-}
-
 // Numeric controls sit on the panel until hovered or focused.
 pub(super) fn numeric(u: &mut Ui, r: Rect, value: DragValue<'_>) -> Response {
     let mut field = child(u, r, &format!("inline-{}-{}", r.left(), r.top()));
@@ -448,14 +408,46 @@ pub(super) fn time_value(
     samples: bool,
     c: Color32,
 ) -> bool {
+    time_field(u, r, t, max, sr, samples, c, false)
+}
+
+pub(super) fn selection_time_value(
+    u: &mut Ui,
+    r: Rect,
+    t: &mut usize,
+    max: usize,
+    sr: u32,
+    samples: bool,
+    c: Color32,
+) -> bool {
+    time_field(u, r, t, max, sr, samples, c, true)
+}
+
+fn time_field(
+    u: &mut Ui,
+    r: Rect,
+    t: &mut usize,
+    max: usize,
+    sr: u32,
+    samples: bool,
+    c: Color32,
+    tenths: bool,
+) -> bool {
+    let before = *t;
     let mut f = child(u, r, &format!("time-{}-{}", r.left(), r.top()));
     f.visuals_mut().override_text_color = Some(c);
-    numeric(
+    let response = numeric(
         &mut f,
         r,
         DragValue::new(t)
             .range(0..=max)
-            .speed(if samples { 1. } else { sr as f64 / 1000. })
+            .speed(if samples {
+                1.
+            } else if tenths {
+                sr as f64 / 10.
+            } else {
+                sr as f64 / 1000.
+            })
             .custom_formatter(|v, _| {
                 if samples {
                     (v as usize).to_string()
@@ -472,8 +464,25 @@ pub(super) fn time_value(
                 })?;
                 sec.is_finite().then_some((sec * sr as f64).round())
             }),
-    )
-    .changed()
+    );
+    if tenths && !samples && (response.dragged() || response.drag_stopped()) {
+        // Anchor to the original frame, avoiding smart-aim rounding and cumulative drift.
+        let key = response.id.with("tenths");
+        if response.drag_started() {
+            u.data_mut(|data| data.insert_temp(key, (before, 0.0f64)));
+        }
+        let (origin, mut delta) = u
+            .data(|data| data.get_temp::<(usize, f64)>(key))
+            .unwrap_or((before, 0.));
+        let motion = response.drag_delta();
+        delta += (motion.x - motion.y) as f64;
+        u.data_mut(|data| data.insert_temp(key, (origin, delta)));
+        *t = (origin as f64 + delta.round() * sr as f64 / 10.)
+            .round()
+            .clamp(0., max as f64) as usize;
+        return *t != before;
+    }
+    response.changed()
 }
 
 pub(super) fn primary(u: &mut Ui, r: Rect, label: &str) -> Response {

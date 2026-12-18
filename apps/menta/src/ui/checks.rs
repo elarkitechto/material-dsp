@@ -197,14 +197,66 @@ fn export_flow() {
 }
 
 #[test]
+fn stereo_mapping_has_distinct_widget_ids() {
+    let mut screen = Screen::new();
+    screen.app.dispatch("Preferences");
+    let d = &mut screen.app.desk;
+    d.pref_page = 9;
+    d.inputs = Some(vec![(d.draft.input.clone(), 2)]);
+    d.hardware = Some(Ok(crate::output::Capabilities {
+        channels: 2, rates: vec![48000], buffers: vec![256], default_rate: 48000,
+    }));
+    screen.draw(vec![]);
+    for label in ["Input 2", "Output 2"] {
+        assert!(screen.labels.iter().any(|s| s == label), "{:?}", screen.labels);
+    }
+    assert!(!screen.labels.iter().any(|s| s.contains("widget ID")));
+}
+
+#[test]
+fn legal_notices_fit() {
+    let mut screen = Screen::new();
+    let mut render = |events| {
+        screen.ctx.run_ui(RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(804.,496.))),
+            events, ..Default::default()
+        }, |ui| screen.app.about(ui))
+    };
+    let _ = render(vec![]);
+    let pos = pos2(175.,465.);
+    for pressed in [true,false] {
+        let _ = render(vec![Event::PointerMoved(pos), Event::PointerButton {
+            pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE
+        }]);
+    }
+    let output = render(vec![]);
+    let mut found = false;
+    for shape in output.shapes {
+        if let Shape::Text(t) = shape.shape {
+            if t.galley.text()=="Lucide icons" {
+                assert!(t.pos.y + t.galley.size().y <= shape.clip_rect.bottom());
+                found = true;
+            }
+        }
+    }
+    assert!(found);
+}
+
+#[test]
 fn preferences_cancel_and_layout_roundtrip() {
     let mut screen = Screen::new();
     screen.size = vec2(1060., 720.);
     screen.app.dispatch("Preferences");
     screen.app.desk.draft.zoom = 75.;
-    for i in 0..options::PAGES.len() {
-        screen.click(210., 156. + i as f32 * 30.);
-        assert_eq!(screen.app.desk.pref_page, i);
+    let categories = [
+        "Waveform", "Display", "Audio Channel Mapping", "Audio Hardware",
+        "Recovery & History", "Effects", "Media & Disk Cache", "Memory",
+        "Markers & Metadata", "Playback",
+    ];
+    assert_eq!(categories.len(), options::PAGES.len());
+    for (row, category) in categories.iter().enumerate() {
+        screen.click(210., 156. + row as f32 * 30.);
+        assert_eq!(options::PAGES[screen.app.desk.pref_page], *category);
     }
     screen.app.desk.draft.cache.secondary = Some(std::env::temp_dir());
     screen.click(if cfg!(target_os = "macos") { 888. } else { 804. }, 602.);
@@ -773,7 +825,7 @@ fn processing_can_cancel_without_committing_the_worker_result() {
         crate::progress::report(1, 4)?;
         ready.send(())?;
         wait.recv_timeout(Duration::from_secs(5))?;
-        Ok(Done::Applied(replacement, true))
+        Ok(Done::Applied(replacement, true, None))
     });
     started.recv_timeout(Duration::from_secs(5)).unwrap();
     s.draw(vec![]);
@@ -982,4 +1034,294 @@ fn ruler_click_preserves_region(){
     s.click(810.,194.);
     assert_eq!(s.app.docs[0].sel,[4000,10000]);
     assert!(s.app.docs[0].pos>10000);
+}
+
+#[test]
+fn repeat_marker_uses_cursor_not_previous_region() {
+    let mut s = Screen::new();
+    s.app.docs[0].sel = [100, 4900];
+    s.app.dispatch("Add marker");
+    s.app.docs[0].pos = 9600;
+    s.app.dispatch("Add marker");
+    let marks = &s.app.docs[0].snap.a.marks;
+    assert_eq!(
+        (marks[0].duration, marks[1].start, marks[1].duration),
+        (4800, 9600, 0)
+    );
+}
+
+#[test]
+fn favorite_record_and_replay() {
+    let mut s = Screen::new();
+    s.click(1201., 70.);
+    assert!(s.app.recording_favorite);
+    s.app.value = 0.1;
+    s.app.dispatch("Do At start");
+    s.app.dispatch("Invert");
+    s.click(1201., 70.);
+    assert_eq!(s.app.popup, "Save favorite");
+    assert_eq!(s.app.take.len(), 2);
+    let bytes = serde_json::to_vec(&s.app.take).unwrap();
+    let steps: Vec<FavoriteStep> = serde_json::from_slice(&bytes).unwrap();
+    s.app.popup.clear();
+    s.app.docs[0].undo(false).unwrap();
+    s.app.docs[0].undo(false).unwrap();
+    let before = s.app.docs[0].snap.a.len();
+    s.app.action = "Intro".into();
+    s.app
+        .prefs
+        .recordings
+        .insert(s.app.action.clone(), steps.clone());
+    s.draw(vec![]);
+    s.click(1166., 70.);
+    assert!(s.app.job.is_some());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while s.app.job.is_some() {
+        assert!(std::time::Instant::now() < deadline);
+        s.app.poll().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(s.app.docs[0].snap.a.len(), before + 4800);
+    assert!(s.app.docs[0].snap.a.x.sample_or_zero(9600) < 0.);
+    s.app.docs[0].undo(false).unwrap();
+    assert_eq!(s.app.docs[0].snap.a.len(), before);
+    assert!(s.app.docs[0].snap.a.x.sample_or_zero(0) > 0.);
+    for sr in [44100, 48000] {
+        let a = Audio {
+            sr,
+            ch: 1,
+            x: crate::pcm::Pcm::new(vec![0.25; 100]),
+            ..Default::default()
+        };
+        let mut doc = Doc::new("test.wav".into(), a);
+        replay(&mut doc, &steps).unwrap();
+        assert_eq!(doc.snap.a.len(), sr as usize / 10 + 100);
+        assert_eq!(doc.snap.a.x.sample_or_zero(0), 0.);
+        assert_eq!(doc.snap.a.x.sample_or_zero(sr as usize / 10), -0.25);
+    }
+}
+
+#[test]
+fn range_end_drag_changes_only_duration() {
+    let mut s = Screen::new();
+    s.app.docs[0].sel = [4800, 14400];
+    s.app.dispatch("Add marker");
+    s.draw(vec![]);
+    let id = Id::new(("marker-end", 0usize, 0usize));
+    let p = s.ctx.read_response(id).unwrap().rect.center();
+    let y = p.y + 28. - TITLE_HEIGHT;
+    s.point(p.x, y, true);
+    s.draw(vec![Event::PointerMoved(pos2(p.x + 80., y))]);
+    s.point(p.x + 80., y, false);
+    let d = &mut s.app.docs[0];
+    let m = &d.snap.a.marks[0];
+    assert_eq!(m.start, 4800);
+    assert!(m.duration > 9600);
+    assert_eq!(d.sel, [4800, 4800 + m.duration]);
+    d.undo(false).unwrap();
+    assert_eq!(d.snap.a.marks[0].duration, 9600);
+}
+
+#[test]
+fn sort_files_keeps_document_identity() {
+    let mut s = Screen::new();
+    let audio = s.app.docs[0].snap.a.part(0, 2400);
+    s.app.tray.push(Doc::new("Short.wav".into(), audio));
+    s.draw(vec![]);
+    let head = Id::new(("table-header", "files")).with(("label", 1usize));
+    let p = s.ctx.read_response(head).unwrap().rect.center();
+    let y = p.y + 28. - TITLE_HEIGHT;
+    let first = |s: &Screen| {
+        s.ctx
+            .read_response(Id::new(("file-row", 1usize)))
+            .unwrap()
+            .rect
+            .top()
+            < s.ctx
+                .read_response(Id::new(("file-row", 0usize)))
+                .unwrap()
+                .rect
+                .top()
+    };
+    s.click(p.x, y);
+    s.draw(vec![]);
+    assert!(first(&s), "{p:?} {:?}", s.labels);
+    s.click(p.x, y);
+    s.draw(vec![]);
+    assert!(!first(&s));
+    assert_eq!(s.app.docs[0].name(), "Stereo.wav");
+    assert_eq!(s.app.tray[0].name(), "Short.wav");
+    assert_eq!(s.app.idx, 0);
+}
+
+#[test]
+fn header_menu_toggles_files_column() {
+    let mut s = Screen::new();
+    let key = Id::new(("table-header", "files"));
+    let p = s
+        .ctx
+        .read_response(key.with(("label", 0usize)))
+        .unwrap()
+        .rect
+        .center();
+    let pos = p + vec2(0., 28. - TITLE_HEIGHT);
+    for pressed in [true, false] {
+        s.draw(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+    s.draw(vec![]);
+    assert!(s.labels.iter().any(|s| s == "Frames"));
+    s.click(pos.x + 28., pos.y + 43.);
+    s.draw(vec![]);
+    s.draw(vec![]);
+    assert_eq!(s.app.prefs.hidden_columns, ["Duration"]);
+    assert!(s.ctx.read_response(key.with(("label", 1usize))).is_none());
+}
+
+#[test]
+fn hardware_pages_follow_driver_class() {
+    let mut s = Screen::new();
+    s.app.dispatch("Preferences");
+    s.app.desk.pref_page = 2;
+    for (api, button) in [
+        ("ASIO", "Settings…"),
+        ("WASAPI", "Windows Sound Settings…"),
+        ("MME", "Sound Control Panel…"),
+    ] {
+        let d = &mut s.app.desk;
+        d.classes = vec![api.into()];
+        d.draft.api = api.into();
+        d.draft.device = "Test".into();
+        d.devices = vec!["Test".into()];
+        d.inputs = Some(vec![(String::new(), 2)]);
+        d.hardware = Some(Ok(crate::output::Capabilities {
+            channels: 2,
+            rates: vec![48000],
+            buffers: vec![256],
+            default_rate: 48000,
+        }));
+        s.draw(vec![]);
+        assert!(s.labels.iter().any(|v| v == button), "{:?}", s.labels);
+        assert_eq!(
+            s.labels.iter().any(|v| v == "Default Output"),
+            api != "ASIO"
+        );
+        if api == "ASIO" {
+            assert_eq!(s.app.desk.draft.input, "Test");
+        }
+        assert!(!s.labels.iter().any(|v| v.contains("widget ID")));
+    }
+}
+
+#[test]
+fn selection_view_drag_tenths() {
+    for row in 0..2 {
+        for column in 0..3 {
+            let mut s = Screen::new();
+            let doc = &mut s.app.docs[0];
+            doc.snap.a.x = crate::pcm::Pcm::new(vec![0.; 960000]);
+            doc.sel = [123, 120123];
+            doc.view = doc.sel;
+            let p = pos2(96. + 74. * column as f32, 61. + 22. * row as f32);
+            let mut frame = |events| {
+                let _ = s.ctx.run_ui(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        s.app.selection_pane(ui, rect(0., 0., 320., 120.));
+                    },
+                );
+            };
+            frame(vec![]);
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            frame(vec![Event::PointerMoved(p), button(p, true)]);
+            let end = p + vec2(8., 0.);
+            frame(vec![Event::PointerMoved(end)]);
+            frame(vec![button(end, false)]);
+            let d = &s.app.docs[0];
+            let range = if row == 0 { d.sel } else { d.view };
+            let expected = if column == 0 {
+                [38523, 120123]
+            } else {
+                [123, 158523]
+            };
+            assert_eq!(range, expected, "row {row}, column {column}");
+        }
+    }
+}
+
+
+#[test]
+fn album_snap_uses_both_edges_and_ignores_self() {
+    let mut s = Screen::new();
+    for range in [[4800, 14400], [24000, 33600]] {
+        s.app.docs[0].sel = range;
+        s.app.dispatch("Add marker");
+    }
+    let audio = &s.app.docs[0].snap.a;
+    let snap = |index, proposed, resize| {
+        ruler::marker_snap(audio, index, proposed, resize, 0, (1000, 100), 120)
+    };
+    assert_eq!(snap(0, 23920, true), 24000);
+    assert_eq!(snap(1, 14480, false), 14400);
+    assert_eq!(snap(0, 14320, false), 14400);
+    assert_eq!(snap(0, 14430, true), 14430);
+    assert_eq!(snap(0, 23879, true), 23879);
+    assert_eq!(snap(1, 47950, true), 48000);
+    assert_eq!(snap(0, 50, false), 0);
+    assert_eq!(ruler::marker_snap(audio, 0, 15240, true, 1, (1000, 100), 120), 15000);
+}
+
+#[test]
+fn album_shared_cut_has_two_independent_handles() {
+    let mut s = Screen::new();
+    s.app.desk.snap = true;
+    s.app.desk.snap_mode = 0;
+    for range in [[4800, 14400], [24000, 33600]] {
+        s.app.docs[0].sel = range;
+        s.app.dispatch("Add marker");
+    }
+    let end = Id::new(("marker-end", 0usize, 0usize));
+    let start = Id::new(("marker-drag", 0usize, 1usize));
+    let drag = |s: &mut Screen, id: Id, target: f32| {
+        let p = s.ctx.read_response(id).unwrap().rect.center();
+        let y = p.y + 28. - TITLE_HEIGHT;
+        s.point(p.x, y, true);
+        s.draw(vec![Event::PointerMoved(pos2(target, y))]);
+        s.point(target, y, false);
+        s.draw(vec![]);
+        s.draw(vec![]);
+    };
+    s.draw(vec![]);
+    s.draw(vec![]);
+    let cut = s.ctx.read_response(start).unwrap().rect.center().x;
+    drag(&mut s, end, cut - 3.);
+    assert_eq!(s.app.docs[0].snap.a.marks[0].duration, 19200);
+    assert_eq!(s.app.docs[0].snap.a.marks[1].start, 24000);
+    drag(&mut s, end, cut - 60.);
+    assert!(s.app.docs[0].snap.a.marks[0].duration < 19200);
+    assert_eq!(s.app.docs[0].snap.a.marks[1].start, 24000);
+    let new_cut = s.ctx.read_response(end).unwrap().rect.center().x;
+    drag(&mut s, start, new_cut + 3.);
+    let marks = &s.app.docs[0].snap.a.marks;
+    assert_eq!(marks[1].start, marks[0].start + marks[0].duration);
+    assert_eq!(marks[1].duration, 9600);
+    s.app.desk.snap = false;
+    drag(&mut s, start, cut);
+    drag(&mut s, end, cut - 3.);
+    assert_ne!(s.app.docs[0].snap.a.marks[0].duration, 19200);
 }

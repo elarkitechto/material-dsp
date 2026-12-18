@@ -719,14 +719,43 @@ impl App {
                 }
             }
         }
+        let marker_radius = (span as f32 * 6. / body.width()).ceil() as usize;
+        let starts: std::collections::HashSet<_> =
+            d.snap.a.marks.iter().map(|m| m.start).collect();
+        let ends: std::collections::HashSet<_> = d.snap.a.marks.iter()
+            .filter(|m| m.duration > 0).map(|m| m.start + m.duration).collect();
+        let mut resize_marker = None;
         let mut move_marker = None;
         let mut action = None;
         for (index, m) in d.snap.a.marks.iter().enumerate() {
             let mut at = m.start;
+            let drag_frame = |response: &Response, edge: f32, resize: bool| {
+                let offset = response.id.with("offset");
+                if response.drag_started() {
+                    let delta = u.input(|i| i.pointer.press_origin()).map_or(0., |p| p.x - edge);
+                    u.data_mut(|data| data.insert_temp(offset, delta));
+                }
+                let pointer = u.input(|i| i.pointer.latest_pos())?;
+                let frame = pos(pointer.x - u.data(|data| data.get_temp::<f32>(offset)).unwrap_or(0.));
+                Some(if self.desk.snap {
+                    ruler::marker_snap(&d.snap.a, index, frame, resize, self.desk.snap_mode,
+                        (major, minor), marker_radius)
+                } else if resize {
+                    frame.clamp((m.start + 1).min(n), n)
+                } else {
+                    frame.min(n - m.duration)
+                })
+            };
             if at >= l && at <= h {
+                let before = if ends.contains(&at) { 0. } else { 7. };
+                let after = if m.duration > 0 {
+                    ((x(at + m.duration) - x(at)) * 0.5).min(8.)
+                } else {
+                    8.
+                };
                 let response = u
                     .interact(
-                        rect(x(at) - 7., top + 68., 15., 18.),
+                        rect(x(at) - before, top + 68., before + after, 18.),
                         Id::new(("marker-drag", self.idx, index)),
                         Sense::click_and_drag(),
                     )
@@ -757,8 +786,8 @@ impl App {
                     u.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 }
                 if response.dragged() || response.drag_stopped() {
-                    if let Some(pt) = u.input(|i| i.pointer.latest_pos()) {
-                        at = pos(pt.x).min(n - m.duration);
+                    if let Some(frame) = drag_frame(&response, x(m.start), false) {
+                        at = frame;
                     }
                     if response.drag_stopped() && at != m.start {
                         move_marker = Some((index, at));
@@ -771,12 +800,31 @@ impl App {
                 }
             }
             if m.duration>0 {
-                let end=at+m.duration;
+                let mut end=at+m.duration;
+                if end>=l && end<=h {
+                    let edge=x(end);
+                    let left=(edge-7.).max((edge+x(at))*0.5);
+                    // At a shared cut the left half resizes the previous track;
+                    // the right half remains available to move the next track.
+                    let right = if starts.contains(&end) {edge} else {edge+8.};
+                    let resize=u.interact(rect(left,top+68.,right-left,17.),
+                        Id::new(("marker-end",self.idx,index)),Sense::click_and_drag())
+                        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+                    if resize.dragged() || resize.drag_stopped() {
+                        if let Some(frame) = drag_frame(&resize, edge, true) {
+                            end = frame;
+                        }
+                        if resize.drag_stopped() && end!=at+m.duration {
+                            resize_marker=Some((index,end));
+                        }
+                    }
+                }
                 if end>=l && at<=h {
                     let left=x(at.max(l));
                     let right=x(end.min(h));
                     let band=rect(left,top+68.,(right-left).max(1.),17.);
                     fill(u,band,RAISED);
+                    u.painter().hline(band.x_range(),band.top()+1.,(2.,QUIET));
                     for (edge,dir) in [(left,1.),(right,-1.)] {
                         let mid=band.center().y;
                         u.painter().add(Shape::convex_polygon(vec![pos2(edge,mid),pos2(edge+dir*5.,mid-5.),pos2(edge+dir*5.,mid+5.)],DIM,Stroke::NONE));
@@ -785,7 +833,7 @@ impl App {
                         }
                     }
                     if band.width()>18. {txt(u,band.shrink2(vec2(8.,0.)),&m.name,INK);}
-                    if hit(u,band.shrink2(vec2(8.,0.))).clicked(){d.pos=at;d.sel=[at,end];self.player=None;}
+                    if band.width()>16. && hit(u,band.shrink2(vec2(8.,0.))).clicked(){d.pos=at;d.sel=[at,end];self.player=None;}
                 }
                 continue;
             }
@@ -873,6 +921,15 @@ impl App {
             self.marker_action(index, label);
             return;
         }
+        if let Some((index,end))=resize_marker {
+            let mut next=d.snap.clone();
+            let start=next.a.marks[index].start;
+            next.a.marks[index].duration=end-start;
+            d.change_markers(next);
+            d.sel=[start,end];
+            self.changed();
+            return;
+        }
         if let Some((index, at)) = move_marker {
             let mut next = d.snap.clone();
             let duration = next.a.marks[index].duration;
@@ -896,6 +953,9 @@ impl App {
                 if let Err(e) = d.apply_fade(f) {
                     self.status = e.to_string();
                     return;
+                }
+                if self.recording_favorite {
+                    self.take.push(FavoriteStep::Edge((f.end-f.start) as f64/d.snap.a.sr as f64,f.out,f.curve,f.cosine));
                 }
                 self.changed();
                 return;

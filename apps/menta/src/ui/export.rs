@@ -398,9 +398,10 @@ impl App {
                 ui.checkbox(&mut self.use_rack,"Apply Effects Rack");
                 ui.checkbox(&mut o.normalize,"Match loudness");
                 if o.normalize {side::targets(ui,o,ui.cursor().left(),ui.cursor().top());ui.add_space(28.);}
+                let recipe = if self.batch_export && d.export_queue == 0 { &mut d.batch_recipe } else { &mut self.recipe };
                 ui.menu_button("Favorite",|ui|{
-                    ui.selectable_value(&mut self.recipe,String::new(),"None");
-                    for key in self.prefs.actions.keys().chain(self.prefs.fx_favorites.keys()){ui.selectable_value(&mut self.recipe,key.clone(),key);}
+                    ui.selectable_value(recipe,String::new(),"None");
+                    for key in self.prefs.actions.keys().chain(self.prefs.fx_favorites.keys()).chain(self.prefs.recordings.keys()){ui.selectable_value(recipe,key.clone(),key);}
                 });
                 ui.separator();
                 for (key,preset) in &self.prefs.exports {if ui.button(key).clicked(){*o=preset.clone();ui.close();}}

@@ -276,3 +276,28 @@ impl Output {
         }
     }
 }
+
+#[cfg(windows)]
+pub fn open_settings(api: &str, device: &str) -> Result<()> {
+    use std::process::Command;
+    match api {
+        "ASIO" => {
+            ensure!(!device.is_empty(), "Select an ASIO device first");
+            let h = host(api)?;
+            let platform::HostInner::Asio(driver) = h.as_inner() else {
+                anyhow::bail!("ASIO is unavailable");
+            };
+            driver.open_control_panel(device).map_err(anyhow::Error::msg)?;
+        }
+        "WASAPI" | "MME" => {
+            let windows = std::path::PathBuf::from(std::env::var_os("SystemRoot").context("Windows folder unavailable")?);
+            if api == "WASAPI" {
+                Command::new(windows.join("explorer.exe")).arg("ms-settings:sound").spawn()?;
+            } else {
+                Command::new(windows.join("System32/control.exe")).arg("mmsys.cpl").spawn()?;
+            }
+        }
+        _ => anyhow::bail!("Unknown audio driver"),
+    }
+    Ok(())
+}

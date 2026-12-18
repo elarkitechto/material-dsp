@@ -37,6 +37,24 @@ pub struct Host {
 }
 
 impl Host {
+    /// Invoke the selected driver's own control panel on the UI thread.
+    pub fn open_control_panel(&self, name: &str) -> Result<(), String> {
+        com::com_initialized();
+        let _driver = self.asio.load_driver(name).map_err(|e| e.to_string())?;
+        unsafe extern "C" {
+            // asio-sys builds the SDK as C++ (long __cdecl ASIOControlPanel(void)).
+            #[cfg_attr(target_env = "msvc", link_name = "?ASIOControlPanel@@YAJXZ")]
+            #[cfg_attr(target_env = "gnu", link_name = "_Z16ASIOControlPanelv")]
+            fn ASIOControlPanel() -> i32;
+        }
+        // SAFETY: the SDK uses the process-wide IASIO instance. The driver guard
+        // above pins the requested initialized driver until the call returns.
+        match unsafe { ASIOControlPanel() } {
+            0 => Ok(()),
+            code => Err(format!("ASIO control panel returned {code}")),
+        }
+    }
+
     pub fn new() -> Result<Self, Error> {
         com::com_initialized();
         let asio = GLOBAL_ASIO

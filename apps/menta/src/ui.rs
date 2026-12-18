@@ -10,6 +10,8 @@ mod bottom;
 const TITLE_HEIGHT: f32 = if cfg!(target_os = "macos") { 0. } else { 28. };
 const CONTENT_TOP: f32 = TITLE_HEIGHT + 64.;
 mod chrome;
+mod tables;
+use tables::*;
 mod docks;
 mod editor;
 mod export;
@@ -139,7 +141,6 @@ const MENUS: &[(&str, &[&str])] = &[
             "Plug-in manager",
         ],
     ),
-    ("Favorites", &["Favorites", "Run", "Batch export"]),
     (
         "View",
         &[
@@ -378,6 +379,7 @@ impl App {
                         let name = self.name.trim().to_owned();
                         let valid = !name.is_empty()
                             && !self.prefs.actions.contains_key(&name)
+                            && !self.prefs.recordings.contains_key(&name)
                             && !self.prefs.fx_favorites.contains_key(&name);
                         if !valid && !name.is_empty() {
                             u.colored_label(RED, "Name already in use");
@@ -390,6 +392,61 @@ impl App {
                             && let Some(fx) = self.pending_favorite.take()
                         {
                             self.prefs.fx_favorites.insert(name.clone(), fx);
+                            self.action = name;
+                            close = true;
+                        }
+                    }
+                    "Save favorite" => {
+                        u.label("Favorite name");
+                        let field = u.add_sized([u.available_width(), 28.], singleline(&mut self.name));
+                        if !u.memory(|m| m.has_focus(field.id)) {
+                            field.request_focus();
+                        }
+                        u.add_space(6.);
+                        u.colored_label(DIM, "Recorded steps");
+                        ScrollArea::vertical().max_height(210.).show(u, |u| {
+                            for (i, step) in self.take.iter().enumerate() {
+                                let text = match step {
+                                    FavoriteStep::Edit(op, v, _) if OPS[..2].contains(&op.as_str()) => {
+                                        format!("{op} {v:+.2} dB")
+                                    }
+                                    FavoriteStep::Edit(op, v, _) if OPS[2..5].contains(&op.as_str()) => {
+                                        format!("{op} {v:.2} s")
+                                    }
+                                    FavoriteStep::Edit(op, ..) => op.clone(),
+                                    FavoriteStep::Whole => "Entire file".into(),
+                                    FavoriteStep::Selection(l, r) => format!("Select {l:.3}–{r:.3} s"),
+                                    FavoriteStep::Cursor(t) => format!("Cursor {t:.3} s"),
+                                    FavoriteStep::Rack(..) => "Apply Effects Rack".into(),
+                                    FavoriteStep::Edge(s, out, ..) => {
+                                        format!("Fade {} {s:.2} s", if *out { "out" } else { "in" })
+                                    }
+                                };
+                                let r = u.allocate_space(vec2(u.available_width(), 22.)).1;
+                                block(u, r, FIELD);
+                                txt(
+                                    u,
+                                    rect(r.left() + 8., r.top(), 26., 22.),
+                                    (i + 1).to_string(),
+                                    DIM,
+                                );
+                                txt(u, r.with_min_x(r.left() + 35.), text, INK);
+                            }
+                        });
+                        let name = self.name.trim().to_owned();
+                        let taken = self.prefs.favorites().any(|k| *k == name);
+                        if taken {
+                            u.colored_label(RED, "Name already in use");
+                        }
+                        let valid = !taken && !name.is_empty() && !self.take.is_empty();
+                        let (save, cancel) = export::form_pair(u, "Save", valid, true);
+                        if cancel {
+                            self.take.clear();
+                            close = true;
+                        } else if valid && (save || u.input(|i| i.key_pressed(Key::Enter))) {
+                            self.prefs
+                                .recordings
+                                .insert(name.clone(), std::mem::take(&mut self.take));
                             self.action = name;
                             close = true;
                         }
@@ -428,6 +485,7 @@ impl App {
                         }
                         if u.add_enabled(
                             !self.name.trim().is_empty()
+                                && !self.prefs.recordings.contains_key(&self.name)
                                 && !self.prefs.fx_favorites.contains_key(&self.name)
                                 && !self.steps.is_empty(),
                             primary_widget("Save favorite"),
@@ -441,7 +499,7 @@ impl App {
                             close = true;
                         }
                         let mut removed = None;
-                        for k in self.prefs.fx_favorites.keys() {
+                        for k in self.prefs.fx_favorites.keys().chain(self.prefs.recordings.keys()) {
                             u.horizontal(|u| {
                                 u.label(k);
                                 if u.button("Remove").clicked() {
@@ -450,10 +508,12 @@ impl App {
                             });
                         }
                         if let Some(k) = removed {
+                            self.prefs.recordings.remove(&k);
                             self.prefs.fx_favorites.remove(&k);
                             if self.action == k {
                                 self.action.clear();
                             }
+                            if self.desk.batch_recipe == k {self.desk.batch_recipe.clear();}
                             if self.recipe == k {
                                 self.recipe.clear();
                             }
@@ -514,7 +574,7 @@ impl App {
                 close |= export::title_bar(
                     u,
                     bar,
-                    if title=="Rack presets" {if self.desk.star {"Save Rack Favorite"}else{"Save Rack Preset"}} else if title == "Record Audio File" {
+                    if title=="Save favorite" {"Save Favorite"} else if title=="Rack presets" {if self.desk.star {"Save Rack Favorite"}else{"Save Rack Preset"}} else if title == "Record Audio File" {
                         "New Audio File"
                     } else {
                         &title

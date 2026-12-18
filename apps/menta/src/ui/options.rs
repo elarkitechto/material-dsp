@@ -178,7 +178,9 @@ impl App {
         block(root, nav, FIELD);
         let mut list = child(root, nav.shrink(1.), "preference categories");
         ScrollArea::vertical().show(&mut list, |u| {
-            for (i, t) in PAGES.iter().enumerate() {
+            // Keep page IDs stable for shortcuts and direct navigation.
+            for i in [0, 1, 9, 2, 3, 5, CACHE_PAGE, 8, 6, 4] {
+                let t = &PAGES[i];
                 let row = u.allocate_response(vec2(u.available_width(), 30.), Sense::click());
                 if row.clicked() {
                     self.desk.pref_page = i;
@@ -237,7 +239,7 @@ impl App {
             .id_salt(page)
             .auto_shrink([false, false])
             .show(&mut content, |u| {
-                preference_page(u, d, page);
+                preference_page(u, d, page, self.player.is_some() || self.audition.is_some());
             });
         if std::mem::take(&mut d.clear_cache) {
             for doc in &mut self.docs {
@@ -274,6 +276,7 @@ impl App {
         )
         .clicked()
         {
+            d.hardware_error.clear();
             d.draft = Options::default();
             d.cache_info = None;
             d.cache_error.clear();
@@ -375,6 +378,25 @@ fn dropdown<T: PartialEq>(
     current: &mut T,
     choices: impl IntoIterator<Item = (T, String)>,
 ) -> bool {
+    let mut changed = false;
+    setting(u, label, |u| {
+        let width = match label {
+            "Device Class" => 152.,
+            "Default Input" | "Default Output" | "Windows Input" => 286.,
+            _ => 174.,
+        };
+        changed = picker(u, label, width, current, choices);
+    });
+    changed
+}
+
+fn picker<T: PartialEq>(
+    u: &mut Ui,
+    label: &str,
+    width: f32,
+    current: &mut T,
+    choices: impl IntoIterator<Item = (T, String)>,
+) -> bool {
     let choices: Vec<_> = choices.into_iter().collect();
     let text = choices
         .iter()
@@ -383,17 +405,24 @@ fn dropdown<T: PartialEq>(
         .unwrap_or("Unavailable")
         .to_owned();
     let mut changed = false;
-    setting(u, label, |u| {
-        ComboBox::from_id_salt(label)
-            .width(u.available_width())
-            .truncate()
-            .selected_text(text)
-            .show_ui(u, |u| {
-                for (value, title) in choices {
-                    changed |= u.selectable_value(current, value, title).changed();
-                }
-            });
-    });
+    ComboBox::from_id_salt(label)
+        .icon(|u, r, v, _| {
+            let c = r.center();
+            u.painter().add(Shape::line(
+                vec![c + vec2(-3.5, -1.5), c + vec2(0., 1.5), c + vec2(3.5, -1.5)],
+                (1.2, v.fg_stroke.color),
+            ));
+        })
+        .width(width.min(u.available_width()).max(48.))
+        .truncate()
+        .selected_text(&text)
+        .show_ui(u, |u| {
+            for (value, title) in choices {
+                changed |= u.selectable_value(current, value, title).changed();
+            }
+        })
+        .response
+        .on_hover_text(text);
     changed
 }
 
@@ -409,7 +438,7 @@ fn section(u: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
         })
         .show(u, |u| {
             u.set_min_width(u.available_width());
-            body(u);
+            u.push_id(title, body);
         })
         .response
         .rect;
@@ -424,10 +453,73 @@ fn section(u: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     );
     u.painter().galley(pos, galley, SEL);
 }
+fn slider<T: emath::Numeric>(
+    u: &mut Ui,
+    value: &mut T,
+    range: std::ops::RangeInclusive<T>,
+    step: f64,
+    decimals: usize,
+    unit: &str,
+) -> Response {
+    let (lo, hi) = (range.start().to_f64(), range.end().to_f64());
+    let log = unit == " MiB";
+    let width = (u.available_width() - 86.).max(64.);
+    let (r, mut response) = u.allocate_exact_size(vec2(width, 21.), Sense::click_and_drag());
+    let rail = r.shrink2(vec2(7., 0.));
+    let old = value.to_f64();
+    let mut next = old;
+    if let Some(pos) = response.interact_pointer_pos() {
+        response.request_focus();
+        let t = remap_clamp(pos.x, rail.x_range(), 0.0..=1.0) as f64;
+        next = if log {
+            (t * hi.ln_1p()).exp_m1()
+        } else {
+            lo + t * (hi - lo)
+        };
+        next = (next / step).round() * step;
+    } else if response.has_focus() {
+        next += u.input(|i| {
+            i.num_presses(Key::ArrowRight) as f64 - i.num_presses(Key::ArrowLeft) as f64
+        }) * step;
+    }
+    if next != old {
+        *value = T::from_f64(next.clamp(lo, hi));
+        response.mark_changed();
+    }
+    let t = if log {
+        value.to_f64().ln_1p() / hi.ln_1p()
+    } else {
+        (value.to_f64() - lo) / (hi - lo)
+    };
+    let c = pos2(
+        rail.left() + rail.width() * t.clamp(0., 1.) as f32,
+        r.center().y,
+    );
+    let color = if response.hovered() || response.has_focus() {
+        M
+    } else {
+        DIM
+    };
+    u.painter().hline(rail.x_range(), c.y, (2., QUIET));
+    u.painter().circle(c, 6., PANEL, (2., color));
+    response
+        | u.scope(|u| {
+            u.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            u.visuals_mut().override_text_color = Some(M);
+            u.add(
+                DragValue::new(value)
+                    .range(range)
+                    .speed(step)
+                    .fixed_decimals(decimals)
+                    .suffix(unit),
+            )
+        })
+        .inner
+}
 fn setting(u: &mut Ui, label: &str, field: impl FnOnce(&mut Ui)) {
     u.horizontal(|u| {
         let (r, _) = u.allocate_exact_size(vec2(117., 23.), Sense::hover());
-        text(u, r, label, INK, 11., Align2::RIGHT_CENTER, 0);
+        text(u, r, label, INK, 11., Align2::LEFT_CENTER, 0);
         field(u);
     });
 }
@@ -444,31 +536,25 @@ fn path_field(u: &mut Ui, t: &str, width: f32) {
     r.on_hover_text(t);
 }
 
-fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
+fn preference_page(u: &mut Ui, d: &mut Desk, page: usize, playing: bool) {
     u.spacing_mut().slider_width = (u.available_width() - 248.).clamp(80., 240.);
     let o = &mut d.draft;
     match page {
         0 => {
-            section(u, "Zoom", |u| {
+            u.vertical(|u| {
                 setting(u, "Time zoom", |u| {
-                    u.add(
-                        Slider::new(&mut o.zoom, 10.0..=80.)
-                            .fixed_decimals(0)
-                            .suffix("%"),
-                    );
+                    slider(u,&mut o.zoom, 10.0..=80.,1.,0,"%");
                 });
                 setting(u, "Zoom around", |u| {
                     u.radio_value(&mut o.at_head, false, "Pointer");
                     u.radio_value(&mut o.at_head, true, "Playhead");
                 });
-                hint(u, "Hold Ctrl while scrolling to use the other zoom anchor.");
+
             });
             section(u, "On-screen controls", |u| {
                 u.checkbox(&mut o.show_hud, "Show gain control");
                 u.add_enabled_ui(o.show_hud, |u| {
-                    u.indent("gain-range", |u| {
-                        u.checkbox(&mut o.ranges_only, "Only when a range is selected");
-                    });
+                    u.checkbox(&mut o.ranges_only, "Show gain for selections only");
                 });
                 u.checkbox(&mut o.fades, "Show fade controls");
             });
@@ -477,21 +563,12 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
                     u.radio_value(&mut o.cosine, false, "Linear");
                     u.radio_value(&mut o.cosine, true, "Cosine (S-curve)");
                 });
-                hint(
-                    u,
-                    "Drag a corner sideways to set the duration and vertically to bend the curve.",
-                );
             });
         }
         1 => {
-            section(u, "Interface", |u| {
+            u.vertical(|u| {
                 setting(u, "Scale", |u| {
-                    u.add(
-                        Slider::new(&mut o.scale, 0.75..=1.5)
-                            .step_by(0.05)
-                            .fixed_decimals(2)
-                            .suffix("×"),
-                    );
+                    slider(u,&mut o.scale, 0.75..=1.5,0.05,2,"×");
                 });
             });
 
@@ -514,95 +591,205 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
             });
         }
         2 => {
-            section(u, "Audio devices", |u| {
-                let class_changed = dropdown(
-                    u,
-                    "Device Class",
-                    &mut o.api,
-                    d.classes.iter().map(|s| (s.clone(), s.clone())),
-                );
-                if class_changed {
-                    d.inputs=None;
-                    o.input.clear();
-                    o.input_map=[0,1];
-                    d.devices = crate::output::devices(&o.api);
-                    o.device = if o.api == "ASIO" {
-                        d.devices.first().cloned().unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
-                }
-                let inputs=d.inputs.get_or_insert_with(|| crate::capture::inputs(&o.api));
-                if dropdown(u,"Default Input",&mut o.input,inputs.iter().map(|(name,_)|(name.clone(),if name.is_empty(){"System default".into()}else{name.clone()}))){
-                    o.input_map=[0,1];
-                }
-                let mut devices: Vec<_> =
-                    d.devices.iter().map(|s| (s.clone(), s.clone())).collect();
-                if o.api != "ASIO" || o.device.is_empty() {
-                    devices.insert(
-                        0,
-                        (
-                            String::new(),
-                            if o.api == "ASIO" {
-                                "First available".into()
-                            } else {
-                                "System default".into()
-                            },
-                        ),
-                    );
-                }
-                if dropdown(u, "Default Output", &mut o.device, devices) || class_changed {
-                    o.pair = 0; o.right_output=None;
-                    o.rate = 0;
-                    o.buffer = 0;
-                    d.hardware = None;
-                }
-            });
-            section(u, "Channels and timing", |u| {
-                let caps = d.hardware.get_or_insert_with(|| {
-                    crate::output::capabilities(o).map_err(|e| e.to_string())
+            let class_changed = dropdown(
+                u,
+                "Device Class",
+                &mut o.api,
+                d.classes.iter().map(|s| (s.clone(), s.clone())),
+            );
+            if class_changed {
+                d.hardware_error.clear();
+                d.devices = crate::output::devices(&o.api);
+                d.inputs = None;
+                o.input.clear();
+                o.input_map = [0, 1];
+                o.device = if o.api == "ASIO" {
+                    d.devices.first().cloned().unwrap_or_default()
+                } else {
+                    String::new()
+                };
+            }
+            let asio = o.api == "ASIO";
+            let mme = o.api == "MME";
+            let mut settings = false;
+            let mut refresh = false;
+            let input_row = |u: &mut Ui, o: &mut Options, inputs: &mut Option<Vec<(String, usize)>>| {
+                let devices = inputs.get_or_insert_with(|| crate::capture::inputs(&o.api));
+                let choices = devices.iter().map(|(name, _)| {
+                    (
+                        name.clone(),
+                        if name.is_empty() {
+                            "System default".into()
+                        } else {
+                            name.clone()
+                        },
+                    )
                 });
-                let caps = match caps {
-                    Ok(c) => c,
-                    Err(e) => {
-                        u.label("Output unavailable");
-                        u.label(e.as_str());
-
+                if dropdown(
+                    u,
+                    if mme {
+                        "Windows Input"
+                    } else {
+                        "Default Input"
+                    },
+                    &mut o.input,
+                    choices,
+                ) {
+                    o.input_map = [0, 1];
+                }
+            };
+            section(
+                u,
+                if asio {
+                    "ASIO driver"
+                } else if mme {
+                    "MME playback"
+                } else {
+                    "Audio devices"
+                },
+                |u| {
+                    let mut changed = class_changed;
+                    if asio {
+                        setting(u, "Device", |u| {
+                            let width = (u.available_width() - 86.).clamp(48., 286.);
+                            changed |= picker(
+                                u,
+                                "ASIO device",
+                                width,
+                                &mut o.device,
+                                d.devices.iter().map(|v| (v.clone(), v.clone())),
+                            );
+                            let busy = playing || d.capture.is_some();
+                            settings = u
+                                .add_enabled(
+                                    !busy && d.devices.contains(&o.device),
+                                    Button::new("Settings…"),
+                                )
+                                .on_disabled_hover_text(if busy {
+                                    "Stop playback or recording first"
+                                } else {
+                                    "Select an available ASIO driver"
+                                })
+                                .clicked();
+                        });
+                        if o.input != o.device {
+                            o.input = o.device.clone();
+                            o.input_map = [0, 1];
+                            d.inputs = None;
+                        }
+                    } else {
+                        if !mme {
+                            input_row(u, o, &mut d.inputs);
+                        }
+                        changed |= dropdown(
+                            u,
+                            "Default Output",
+                            &mut o.device,
+                            std::iter::once((String::new(), "System default".into()))
+                                .chain(d.devices.iter().map(|s| (s.clone(), s.clone()))),
+                        );
+                    }
+                    if changed {
+                        o.pair = 0;
+                        o.right_output = None;
+                        o.rate = 0;
+                        o.buffer = 0;
+                        d.hardware = None;
+                        d.hardware_error.clear();
+                    }
+                    u.separator();
+                    let caps = d
+                        .hardware
+                        .get_or_insert_with(|| crate::output::capabilities(o).map_err(|e| e.to_string()));
+                    let caps = match caps {
+                        Ok(c) => c,
+                        Err(e) => {
+                            u.colored_label(YELLOW, e.as_str());
+                            return;
+                        }
+                    };
+                    let rate = if o.rate == 0 {
+                        caps.default_rate
+                    } else {
+                        o.rate
+                    };
+                    let rate_changed = dropdown(
+                        u,
+                        "Sample Rate",
+                        &mut o.rate,
+                        std::iter::once((0, format!("Default ({} Hz)", caps.default_rate)))
+                            .chain(caps.rates.iter().map(|&n| (n, format!("{n} Hz")))),
+                    );
+                    if rate_changed {
+                        o.buffer = 0;
+                        d.hardware = None;
                         return;
                     }
-                };
-                let changed = dropdown(
-                    u,
-                    "Sample Rate",
-                    &mut o.rate,
-                    std::iter::once((0, format!("Default ({} Hz)", caps.default_rate)))
-                        .chain(caps.rates.iter().map(|&n| (n, format!("{n} Hz")))),
-                );
-                dropdown(
-                    u,
-                    "I/O Buffer Size",
-                    &mut o.buffer,
-                    std::iter::once((0, "Device default".to_owned()))
-                        .chain(caps.buffers.iter().map(|&n| (n, format!("{n} frames")))),
-                );
-                if changed {
-                    o.buffer = 0;
-                    d.hardware = None;
+                    dropdown(
+                        u,
+                        if asio {
+                            "I/O Buffer Size"
+                        } else {
+                            "Output Buffer"
+                        },
+                        &mut o.buffer,
+                        std::iter::once((0, "Device default".to_owned())).chain(caps.buffers.iter().map(
+                            |&n| {
+                                let duration = n as f64 * 1000. / rate.max(1) as f64;
+                                (
+                                    n,
+                                    if mme {
+                                        format!("{duration:.1} ms ({n} frames)")
+                                    } else {
+                                        format!("{n} frames")
+                                    },
+                                )
+                            },
+                        )),
+                    );
+                },
+            );
+            if mme {
+                section(u, "Recording", |u| input_row(u, o, &mut d.inputs));
+            }
+            u.add_space(6.);
+            u.horizontal(|u| {
+                if o.api == "WASAPI" {
+                    settings = u.button("Windows Sound Settings…").clicked();
                 }
+                if mme {
+                    settings = u.button("Sound Control Panel…").clicked();
+                }
+                refresh = u.button("Refresh devices").clicked();
             });
-            u.add_space(8.);
-            if u.button("Refresh devices").clicked() {
+            #[cfg(windows)]
+            if settings {
+                d.hardware_error.clear();
+                match crate::output::open_settings(&o.api, &o.device) {
+                    Ok(()) => refresh = asio,
+                    Err(e) => d.hardware_error = e.to_string(),
+                }
+            }
+            #[cfg(not(windows))]
+            let _ = settings;
+            if refresh {
                 d.classes = crate::output::classes();
                 d.devices = crate::output::devices(&o.api);
+                d.inputs = None;
                 d.hardware = None;
+                d.hardware_error.clear();
             }
+            if !d.hardware_error.is_empty() {
+                u.colored_label(YELLOW, &d.hardware_error);
+            }
+
         }
         3 => {
             section(u, "Session recovery", |u| {
-                u.checkbox(&mut o.recovery, "Save recovery audio after editing stops");
+                u.checkbox(&mut o.recovery, "Enable auto recovery");
                 u.add_enabled_ui(o.recovery, |u| {
                     setting(u, "Idle time", |u| {
-                        u.add(Slider::new(&mut o.delay, 2..=600).suffix(" s"));
+                        slider(u,&mut o.delay,2..=600,1.,0," s");
                     })
                 });
                 setting(u, "Location", |u| {
@@ -617,11 +804,11 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
             });
             section(u, "Undo and redo", |u| {
                 setting(u, "States per file", |u| {
-                    u.add(Slider::new(&mut o.history_states, 2..=1000));
+                    slider(u,&mut o.history_states,2..=1000,1.,0,"");
                 });
                 hint(
                     u,
-                    "Includes the current state. See Media & Disk Cache for disk usage.",
+                    "Includes the current state.",
                 );
             });
         }
@@ -636,16 +823,16 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
                 });
             });
             section(u, "Transport", |u| {
-                u.checkbox(&mut o.return_start, "Return to playback origin on stop");
-                u.checkbox(&mut o.stop_range, "Stop at the end of the selection");
+                u.checkbox(&mut o.return_start, "Return to start on stop");
+                u.checkbox(&mut o.stop_range, "Stop at selection end");
             });
             section(u, "Meter thresholds", |u| {
                 setting(u, "Yellow", |u| {
-                    u.add(Slider::new(&mut o.yellow, -59.0..=-2.).suffix(" dB"));
+                    slider(u,&mut o.yellow,-59.0..=-2.,0.1,1," dB");
                 });
                 o.red = o.red.max(o.yellow + 1.);
                 setting(u, "Red", |u| {
-                    u.add(Slider::new(&mut o.red, o.yellow + 1.0..=0.).suffix(" dB"));
+                    slider(u,&mut o.red,o.yellow+1.0..=0.,0.1,1," dB");
                 });
             });
         }
@@ -656,8 +843,8 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
                     u.radio_value(&mut o.by_type, true, "Type");
                 });
             });
-            section(u, "Rendering", |u| {
-                u.checkbox(&mut d.draft_tail, "Keep effect tails on render");
+            u.vertical(|u| {
+                u.checkbox(&mut d.draft_tail, "Preserve effect tails");
             });
         }
         6 => {
@@ -745,7 +932,7 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
                 }
                 hint(
                     u,
-                    "New audio uses Primary Temp first. If writing fails, Menta tries Secondary Temp.",
+                    "Secondary Temp is used if Primary Temp fails.",
                 );
                 if !d.cache_error.is_empty() {
                     u.colored_label(YELLOW, &d.cache_error);
@@ -809,19 +996,14 @@ fn preference_page(u: &mut Ui, d: &mut Desk, page: usize) {
                 let total = d.physical.map(|(n, _)| n / 1048576);
                 let max = total.unwrap_or(65536).clamp(8, 1048576) as u32;
                 let mut enabled = o.ram_limit_mib.is_some();
-                if u.checkbox(&mut enabled, "Limit RAM for contiguous audio copies")
+                if u.checkbox(&mut enabled, "Limit RAM for audio copies")
                     .changed()
                 {
                     o.ram_limit_mib = enabled.then_some((max / 8).max(8));
                 }
                 let mut value = o.ram_limit_mib.unwrap_or((max / 8).max(8));
                 setting(u, "Shared limit", |u| {
-                    let response = u.add_enabled(
-                        enabled,
-                        Slider::new(&mut value, 0..=max)
-                            .logarithmic(true)
-                            .suffix(" MiB"),
-                    );
+                    let response = u.add_enabled_ui(enabled,|u|slider(u,&mut value,0..=max,1.,0," MiB")).inner;
                     if response.changed() && enabled {
                         o.ram_limit_mib = Some(value);
                     }

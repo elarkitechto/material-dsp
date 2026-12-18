@@ -34,21 +34,15 @@ impl App {
                     time(a.len(), a.sr),
                     QUIET,
                 );
-                let cols = columns(
+                let (cols, sort) = header(
                     u,
+                    &mut self.prefs.hidden_columns,
                     "props",
-                    rect(x + 4., y + 106., 292. + e, 24.),
-                    [156. + e, 67., 69.],
-                );
-                row(
-                    u,
-                    rect(x + 4., y + 106., 292. + e, 24.),
-                    &cols,
+                    Some(rect(x + 4., y + 106., 292. + e, 24.)),
                     &["Measurement", "Source", "Post FX"],
-                    true,
-                    false,
+                    &[156. + e, 67., 69.],
                 );
-                for (i, name) in [
+                let names = [
                     "Integrated (LUFS)",
                     "True peak (dBTP)",
                     "Range (LU)",
@@ -57,25 +51,38 @@ impl App {
                     "Clipped samples",
                     "DC offset (%)",
                     "Crest factor (dB)",
-                ]
-                .iter()
-                .enumerate()
-                {
+                ];
+                let value = |i: usize, s: Stats| match i {
+                    0 => s.lufs,
+                    1 => db(s.tp),
+                    2 => s.lra,
+                    3 => db(s.rms),
+                    4 => db(s.peak),
+                    5 => s.clips as f32,
+                    6 => 100. * s.dc[0],
+                    _ => db(s.peak) - db(s.rms),
+                };
+                let order = sort.indices(names.len(), |c, i, j| {
+                    if c == 0 {
+                        alpha(names[i], names[j])
+                    } else {
+                        (if c == 1 { d.stats } else { self.desk.post }).map_or(std::cmp::Ordering::Equal, |s| {
+                            value(i, s).total_cmp(&value(j, s))
+                        })
+                    }
+                });
+                for (slot, i) in order.into_iter().enumerate() {
+                    let name = names[i];
                     let fmt = |s: Option<Stats>| {
                         s.map_or("—".into(), |s| match i {
-                            0 => format!("{:.1}", s.lufs),
-                            1 => format!("{:.1}", db(s.tp)),
-                            2 => format!("{:.1}", s.lra),
-                            3 => format!("{:.1}", db(s.rms)),
-                            4 => format!("{:.1}", db(s.peak)),
                             5 => s.clips.to_string(),
-                            6 => format!("{:.3}", 100. * s.dc[0]),
-                            _ => format!("{:.1}", db(s.peak) - db(s.rms)),
+                            6 => format!("{:.3}", value(i, s)),
+                            _ => format!("{:.1}", value(i, s)),
                         })
                     };
                     row(
                         u,
-                        rect(x + 4., y + 130. + 24. * i as f32, 292. + e, 24.),
+                        rect(x + 4., y + 130. + 24. * slot as f32, 292. + e, 24.),
                         &cols,
                         &[name, &fmt(d.stats), &fmt(self.desk.post)],
                         false,
@@ -132,14 +139,7 @@ impl App {
                 {
                     *cmd = "Clear history?".into();
                 }
-                row(
-                    u,
-                    rect(x + 4., y + 60., 292. + e, 24.),
-                    &[292. + e],
-                    &["State"],
-                    true,
-                    false,
-                );
+                let (_,sort)=header(u,&mut self.prefs.hidden_columns,"history",Some(rect(x+4.,y+60.,292.+e,24.)),&["State"],&[292.+e]);
                 let mut list = child(
                     u,
                     rect(x + 4., y + 84., 292. + e, r.height() - 92.),
@@ -147,7 +147,7 @@ impl App {
                 );
                 let mut to = None;
                 ScrollArea::vertical().show(&mut list, |ui| {
-                    for i in 0..=d.past.len() + d.future.len() {
+                    for i in sort.indices(d.past.len()+d.future.len()+1,|_,i,j|i.cmp(&j)) {
                         let rr = ui.allocate_space(vec2(292. + e, 24.)).1;
                         let label = if i == 0 {
                             "Initial state".into()
@@ -254,20 +254,12 @@ impl App {
                     }
                     .into();
                 }
-                let cols = columns(
-                    u,
-                    "diagnostics",
-                    rect(x + 4., y + 124., 292. + e, 24.),
-                    [99., 101., 92.],
-                );
-                row(
-                    u,
-                    rect(x + 4., y + 124., 292. + e, 24.),
-                    &cols,
-                    &["Start", "Duration", "Channel"],
-                    true,
-                    false,
-                );
+                let (cols,sort)=header(u,&mut self.prefs.hidden_columns,"diagnostics",Some(rect(x+4.,y+124.,292.+e,24.)),
+                    &["Start","Duration","Channel"], &[99.+e,101.,92.]);
+                let order=sort.indices(self.desk.findings.len(),|c,i,j|{
+                    let key=|n:usize| {let (l,h,ch)=self.desk.findings[n]; match c {0=>l,1=>h-l,_=>ch as usize}};
+                    key(i).cmp(&key(j))
+                });
                 let mut list = child(
                     u,
                     rect(x + 4., y + 148., 292. + e, r.height() - 154.),
@@ -279,7 +271,7 @@ impl App {
                     self.desk.findings.len(),
                     |ui, range| {
                         for i in range {
-                            let (l, h, c) = self.desk.findings[i];
+                            let (l, h, c) = self.desk.findings[order[i]];
                             let rr = ui.allocate_space(vec2(292. + e, 24.)).1;
                             let Some(d) = self.docs.get_mut(self.idx) else {
                                 return;
@@ -344,57 +336,33 @@ impl App {
         let o = &mut self.prefs.export;
         let mut pick = None;
         ScrollArea::both().auto_shrink([false, false]).show(&mut list, |ui| {
-            let rr = ui.allocate_space(vec2(1280., 24.)).1;
-            let cols = columns(
-                ui,
-                "comparison",
-                rr,
-                [226., 106., 150., 100., 146., 130., 122., 120., 180.],
-            );
-            row(
-                ui,
-                rr,
-                &cols,
-                &[
-                    "File",
-                    "Status",
-                    "Integrated (LUFS)",
-                    "Range (LU)",
-                    "True peak (dBTP)",
-                    "RMS (dBFS)",
-                    "Peak (dBFS)",
-                    "Clipped (%)",
-                    "Target gain (dB)",
-                ],
-                true,
-                false,
-            );
-            for (i, d) in self.lists[q].iter_mut().enumerate() {
+            let (cols,sort)=header(ui,&mut self.prefs.hidden_columns,"comparison",None,
+                &["File","Status","Integrated (LUFS)","Range (LU)","True peak (dBTP)","RMS (dBFS)","Peak (dBFS)","Clipped (%)","Target gain (dB)"],
+                &[226.,106.,150.,100.,146.,130.,122.,120.,180.]);
+            let width=cols.iter().sum();
+            let status=|d:&Doc|if !d.queues[q].included {"Skipped"} else if d.stats.is_some() {"Scanned"} else {"Queued"};
+            let values_for=|d:&Doc|d.stats.map(|s|[s.lufs,s.lra,db(s.tp),db(s.rms),db(s.peak),
+                s.clips as f32*100./d.snap.a.x.len() as f32,o.target-s.lufs]);
+            let order=sort.indices(self.lists[q].len(),|c,i,j|{
+                let (a,b)=(&self.lists[q][i],&self.lists[q][j]);
+                match c {
+                    0=>alpha(&a.name(),&b.name()),
+                    1=>status(a).cmp(status(b)),
+                    _=>{
+                        let value=|d:&Doc|values_for(d).map_or(f32::NEG_INFINITY,|v|v[c-2]);
+                        value(a).total_cmp(&value(b))
+                    }
+                }
+            });
+            for i in order {
+                let d=&mut self.lists[q][i];
                 if !d.queues[q].present {
                     continue;
                 }
-                let rr = ui.allocate_space(vec2(1280., 24.)).1;
-                let mut values = vec![
-                    d.name(),
-                    if !d.queues[q].included {
-                        "Skipped"
-                    } else if d.stats.is_some() {
-                        "Scanned"
-                    } else {
-                        "Queued"
-                    }
-                    .into(),
-                ];
-                if let Some(s) = d.stats {
-                    for v in [
-                        s.lufs,
-                        s.lra,
-                        db(s.tp),
-                        db(s.rms),
-                        db(s.peak),
-                        s.clips as f32 * 100. / d.snap.a.x.len() as f32,
-                        o.target - s.lufs,
-                    ] {
+                let rr = ui.allocate_space(vec2(width, 24.)).1;
+                let mut values=vec![d.name(),status(d).into()];
+                if let Some(stats)=values_for(d) {
+                    for v in stats {
                         values.push(format!("{v:.2}"));
                     }
                 } else {

@@ -319,7 +319,7 @@ impl Audio {
             .spawn()
             .with_context(|| {
                 if cfg!(target_os = "macos") && opt.fmt == "mp3" {
-                    "MP3 export needs LAME (brew install lame) or FFmpeg with libmp3lame"
+                    "MP3 encoder unavailable. Reinstall the complete Menta app or use FFmpeg with libmp3lame."
                 } else {
                     "Could not start FFmpeg"
                 }

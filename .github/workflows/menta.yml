@@ -104,7 +104,16 @@ jobs:
           fi
           ditto -x -k apps/menta/Menta/Menta-macOS.zip "$RUNNER_TEMP/check"
           app="$RUNNER_TEMP/check/Menta.app"
-          codesign --verify --strict "$app"
+          codesign --verify --deep --strict "$app"
+          python3 - "$app/Contents/Frameworks/libmp3lame.dylib" <<'PY'
+          import ctypes as c, sys
+          lib = c.CDLL(sys.argv[1])
+          lib.lame_init.restype = c.c_void_p
+          handle = c.c_void_p(lib.lame_init())
+          assert handle.value and lib.lame_init_params(handle) == 0
+          assert lib.lame_encode_flush(handle, c.create_string_buffer(16384), 16384) > 0
+          assert lib.lame_close(handle) == 0
+          PY
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
           git diff --exit-code HEAD -- Cargo.lock apps/menta/build-number.txt
       - uses: actions/upload-artifact@v4

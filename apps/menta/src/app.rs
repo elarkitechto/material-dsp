@@ -40,6 +40,7 @@ pub struct Prefs {
     pub exports: BTreeMap<String, Export>,
     pub export: Export,
     pub disabled: std::collections::BTreeSet<PathBuf>,
+    pub recordings: BTreeMap<String, Vec<FavoriteStep>>,
     pub fx_favorites: BTreeMap<String, Fx>,
     pub actions: BTreeMap<String, Vec<(String, f32)>>,
     pub keys: BTreeMap<String, String>,
@@ -63,6 +64,7 @@ impl Default for Prefs {
             exports: BTreeMap::new(),
             export: Export::default(),
             disabled: Default::default(),
+            recordings: Default::default(),
             fx_favorites: Default::default(),
             actions: [
                 ("+1.5 Start".into(), vec![("At start".into(), 1.5)]),
@@ -115,8 +117,9 @@ pub enum Done {
     Recovered(Box<crate::journal::Restored>),
     Analysis(Vec<(usize, Stats)>, bool),
     Converted(Audio),
-    Applied(Snapshot, bool),
-    Gained(Snapshot),
+    Applied(Snapshot, bool, Option<FavoriteStep>),
+    Replayed(Snapshot),
+    Gained(Snapshot, f32),
     Listen(Audio, usize),
     Saved(PathBuf, bool),
     SavedAll(Vec<usize>, Vec<String>),
@@ -148,6 +151,8 @@ pub struct App {
     pub zoom: f32,
     pub value: f32,
     pub search: String,
+    pub recording_favorite: bool,
+    pub take: Vec<FavoriteStep>,
     pub action: String,
     pub pending_favorite: Option<Fx>,
     pub name: String,
@@ -181,6 +186,100 @@ pub fn dialog() -> rfd::FileDialog {
             "wav", "wave", "bwf", "flac", "mp3", "aiff", "aif", "aifc", "m4a", "ogg",
         ],
     )
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub enum FavoriteStep {
+    Edit(String, f32, bool),
+    Selection(f64, f64),
+    Whole,
+    Cursor(f64),
+    Edge(f64, bool, f32, bool),
+    Rack(Vec<Fx>, bool, f32),
+}
+
+impl Prefs {
+    pub fn favorites(&self) -> impl Iterator<Item = &String> {
+        self.actions
+            .keys()
+            .chain(self.fx_favorites.keys())
+            .chain(self.recordings.keys())
+    }
+}
+
+fn recorded_range(d: &Doc) -> Option<FavoriteStep> {
+    let sr = d.snap.a.sr as f64;
+    let [l, r] = d.range();
+    (l != 0 || r != d.snap.a.len()).then_some(FavoriteStep::Selection(l as f64 / sr, r as f64 / sr))
+}
+
+pub fn replay(tmp: &mut Doc, steps: &[FavoriteStep]) -> Result<()> {
+    ensure!(!steps.is_empty(), "Empty favorite");
+    let initial_selection = tmp.sel;
+    let mut scoped = false;
+    for step in steps {
+        if !scoped
+            && !matches!(
+                step,
+                FavoriteStep::Selection(..) | FavoriteStep::Cursor(..) | FavoriteStep::Whole
+            )
+        {
+            tmp.sel = if initial_selection[1] <= tmp.snap.a.len() {
+                initial_selection
+            } else {
+                [0; 2]
+            };
+        }
+        scoped = matches!(
+            step,
+            FavoriteStep::Selection(..) | FavoriteStep::Cursor(..) | FavoriteStep::Whole
+        );
+        match step {
+            FavoriteStep::Whole => tmp.sel = [0; 2],
+            FavoriteStep::Selection(start, end) => {
+                let a = &tmp.snap.a;
+                let frame = |t: f64| ((t * a.sr as f64).round() as usize).min(a.len());
+                tmp.sel = [frame(*start), frame(*end)];
+                ensure!(
+                    tmp.sel[1] > tmp.sel[0],
+                    "Recorded selection is outside this file"
+                );
+            }
+            FavoriteStep::Cursor(t) => {
+                tmp.pos = ((*t * tmp.snap.a.sr as f64).round() as usize).min(tmp.snap.a.len());
+                tmp.sel = [tmp.pos; 2];
+            }
+            FavoriteStep::Edit(op, value, cosine) => {
+                tmp.cosine = *cosine;
+                tmp.edit(op, *value, &mut None)?;
+            }
+            FavoriteStep::Edge(seconds, out, curve, cosine) => {
+                let n = tmp.snap.a.len();
+                let len = ((*seconds * tmp.snap.a.sr as f64).round() as usize).min(n);
+                tmp.apply_fade(Fade {
+                    start: if *out { n - len } else { 0 },
+                    end: if *out { n } else { len },
+                    out: *out,
+                    curve: *curve,
+                    cosine: *cosine,
+                })?;
+            }
+            FavoriteStep::Rack(rack, tail, dry) => {
+                let [l, r] = tmp.range();
+                let wet = render_with_pool(rack_input(&tmp.snap.a, l, r), rack, *tail, *dry, None)?;
+                let extra = wet.len().saturating_sub(r - l);
+                for m in &mut tmp.snap.a.marks {
+                    if m.start >= r {
+                        m.start += extra;
+                    }
+                }
+                replace_rack_samples(&mut tmp.snap.a, l, r, wet)?;
+                if extra > 0 {
+                    tmp.sel = [0; 2];
+                }
+            }
+        }
+    }
+    Ok(())
 }
 pub fn edit_steps(d: &mut Doc, steps: &[(String, f32)]) -> Result<()> {
     let mut tmp = Doc::new(d.path.clone(), d.snap.a.clone());
@@ -363,7 +462,11 @@ impl App {
                     self.changed();
                     self.status = "Sample type converted".into();
                 }
-                Done::Gained(s) => {
+                Done::Gained(s, value) => {
+                    if self.recording_favorite {
+                        self.take.extend(recorded_range(&self.docs[self.idx]));
+                        self.take.push(FavoriteStep::Edit("Gain".into(),value,false));
+                    }
                     let d = &mut self.docs[self.idx];
                     let old = (d.view, d.sel, d.pos, std::mem::take(&mut d.scale));
                     d.change(s);
@@ -371,7 +474,20 @@ impl App {
                     self.changed();
                     self.status = "Gain applied".into();
                 }
-                Done::Applied(s, remember) => {
+                Done::Replayed(s) => {
+                    self.docs[self.idx].change(s);
+                    self.changed();
+                    self.status = "Favorite applied".into();
+                }
+                Done::Applied(s, remember, step) => {
+                    if let Some(step) = step {
+                        if remember && self.desk.entire {
+                            self.take.push(FavoriteStep::Whole);
+                        } else {
+                            self.take.extend(recorded_range(&self.docs[self.idx]));
+                        }
+                        self.take.push(step);
+                    }
                     if remember {
                         self.prefs.last_rack = Some(self.prefs.rack.clone());
                     }
@@ -791,7 +907,8 @@ impl App {
             }
             "Add marker" => {
                 let mut s = d.snap.clone();
-                let range = self.player.is_none() && d.sel[0] != d.sel[1];
+                let range = self.player.is_none() && d.sel[0] != d.sel[1]
+                    && !s.a.marks.iter().any(|m| m.start == l && m.duration == r-l);
                 let start = if range { l } else { d.pos };
                 let duration = if range { r - l } else { 0 };
                 let mut marker = Marker::cue(
@@ -911,6 +1028,7 @@ impl App {
                 ensure!(rack.iter().any(|f| f.on), "Enable an effect first");
                 let tail = self.prefs.tail;
                 let mut s = d.snap.clone();
+                let capture = self.recording_favorite;
                 let mode = cmd.to_string();
                 let mask = d.mask;
                 self.player = None;
@@ -949,7 +1067,19 @@ impl App {
                         }
                     }
                     replace_rack_samples(&mut s.a, l, r, wet)?;
-                    Ok(Done::Applied(s, mode == "Apply"))
+                    Ok(Done::Applied(s, mode == "Apply", capture.then(||FavoriteStep::Rack(rack,tail,dry_mix))))
+                });
+            }
+            "Run" if self.prefs.recordings.contains_key(&self.action) => {
+                let steps = self.prefs.recordings[&self.action].clone();
+                let mut tmp = Doc::new(d.path.clone(),a.clone());
+                tmp.sel = d.sel;
+                tmp.pos = d.pos;
+                tmp.mask = d.mask;
+                self.player = None;
+                self.cancellable_work("Running favorite…", move || {
+                    replay(&mut tmp,&steps)?;
+                    Ok(Done::Replayed(tmp.snap))
                 });
             }
             "Run" => {
@@ -970,7 +1100,7 @@ impl App {
                 self.player = None;
                 self.cancellable_work("Applying Gain…", move || {
                     tmp.edit("Gain", value, &mut None)?;
-                    Ok(Done::Gained(tmp.snap))
+                    Ok(Done::Gained(tmp.snap,value))
                 });
             }
             "Gain" | "Normalize peak" | "Insert silence" => {
@@ -984,7 +1114,14 @@ impl App {
             }
             _ => {
                 let op = cmd.strip_prefix("Do ").unwrap_or(cmd);
+                let range = if op=="Insert silence" {
+                    Some(FavoriteStep::Cursor(d.pos as f64/d.snap.a.sr as f64))
+                } else {recorded_range(d)};
                 d.edit(op, self.value, &mut self.clipboard)?;
+                if self.recording_favorite && OPS.contains(&op) {
+                    self.take.extend(range);
+                    self.take.push(FavoriteStep::Edit(op.into(),self.value,d.cosine));
+                }
                 if op != "Copy" {
                     self.changed();
                 }
@@ -1054,12 +1191,18 @@ impl App {
             vec![]
         };
         let tails = self.prefs.tail;
-        let fx_step = self.prefs.fx_favorites.get(&self.recipe).cloned();
+        let recipe = if self.batch_export && self.desk.export_queue == 0 {
+            &self.desk.batch_recipe
+        } else {
+            &self.recipe
+        };
+        let recording = self.prefs.recordings.get(recipe).cloned();
+        let fx_step = self.prefs.fx_favorites.get(recipe).cloned();
         let cosine = self.prefs.options.cosine;
         let steps = self
             .prefs
             .actions
-            .get(&self.recipe)
+            .get(recipe)
             .cloned()
             .unwrap_or_default();
         self.popup.clear();
@@ -1081,6 +1224,11 @@ impl App {
                 let _file = crate::progress::part(order, 1, total);
                 let prior = errors.len();
                 let result = (|| -> Result<()> {
+                    if let Some(take) = &recording {
+                        let mut d = Doc::new(p.clone(),a);
+                        replay(&mut d,take)?;
+                        a = d.snap.a;
+                    }
                     if !steps.is_empty() {
                         let mut d = Doc::new(p.clone(), a);
                         d.cosine = cosine;

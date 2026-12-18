@@ -76,13 +76,13 @@ impl Panel<'_> {
                     .layout(Layout::top_down(Align::Min)),
             );
             ScrollArea::vertical().show(&mut body, |ui| {
-                let mut notices = String::new();
+                ui.spacing_mut().item_spacing.y = 10. * s;
+                ui.spacing_mut().interact_size.y = 14. * s;
                 let mut paragraph = |msg: &str| {
-                    if !notices.is_empty() { notices.push(' '); }
-                    notices.push_str(msg.trim());
+                    ui.label(RichText::new(msg.trim()).size(12. * s).line_height(Some(16. * s)).color(ink));
                 };
                 paragraph(&format!(
-                    "{} © 2026 Genaro Ochoa. Licensed under the GNU Affero General Public License v3.0.",
+                    "{} © 2026 Genaro Ochoa.\nLicensed under the GNU Affero General Public License v3.0.",
                     self.name
                 ));
                 paragraph("The interface uses egui and eframe by Emil Ernerfeldt and contributors (MIT or Apache 2.0).");
@@ -92,9 +92,8 @@ impl Panel<'_> {
                 paragraph("VST is a trademark of Steinberg Media Technologies GmbH.");
                 #[cfg(windows)]
                 paragraph("ASIO is a trademark and software of Steinberg Media Technologies GmbH. The ASIO SDK is used under the GNU GPL v3.");
-                ui.label(RichText::new(notices).size(12. * s).color(ink));
                 let (label, url) = self.icons;
-                ui.hyperlink_to(RichText::new(label).size(13. * s).color(accent), url);
+                ui.hyperlink_to(RichText::new(label).size(12. * s).color(accent), url);
             });
         } else {
             let heading = |x, y, t: &str, size, c| {
@@ -312,10 +311,12 @@ fn artwork(ui: &Ui, art: Rect, s: f32) {
         for col in 0..=N {
             let uv = vec2(col as f32, row as f32) / N as f32;
             let pos = bounds.min + uv * bounds.size();
-            let radius = (uv * 2. - Vec2::splat(1.)).length();
-            let t = ((radius - 0.48) / 0.50).clamp(0., 1.);
+            let offset = (uv * 2. - Vec2::splat(1.)).abs();
+            // Keep the grid visible in the corners until it approaches the panel edges.
+            let radius = offset.max_elem() * 0.75 + offset.length() * 0.25;
+            let t = ((radius - 0.46) / 0.54).clamp(0., 1.);
             let fade = t * t * (3. - 2. * t);
-            let glow = 0.07 * (1. - radius * radius).max(0.);
+            let glow = 0.07 * (1. - radius.powi(4)).max(0.);
             veil.colored_vertex(pos, dark.gamma_multiply(fade).lerp_to_gamma(super::M, glow));
             if row > 0 && col > 0 {
                 let i = row * (N + 1) + col;
@@ -332,8 +333,8 @@ fn artwork(ui: &Ui, art: Rect, s: f32) {
             let texture = ui.ctx().load_texture(
                 "menta-icon",
                 ColorImage::from_rgba_unmultiplied(
-                    [128, 128],
-                    include_bytes!(concat!(env!("OUT_DIR"), "/mark.rgba")),
+                    [512, 512],
+                    include_bytes!(concat!(env!("OUT_DIR"), "/about.rgba")),
                 ),
                 TextureOptions::LINEAR,
             );

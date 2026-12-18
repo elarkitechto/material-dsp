@@ -62,6 +62,19 @@ cat > "$contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$contents/Info.plist"
+# Only the build machine needs Homebrew. Keep the encoder replaceable.
+mkdir -p "$contents/Frameworks"
+lib="$contents/Frameworks/libmp3lame.dylib"
+test "$(brew list --versions lame | awk '{print $2}' | cut -d_ -f1)" = 3.100
+cp -L "$(brew --prefix lame)/lib/libmp3lame.dylib" "$lib"
+chmod u+w "$lib"
+install_name_tool -id @rpath/libmp3lame.dylib "$lib"
+lipo -verify_arch arm64 "$lib"
+if otool -L "$lib" | grep -E '/opt/homebrew|/usr/local'; then exit 1; fi
+cp vendor/lame/{LAME-LICENSE.txt,lame-3.100.tar.gz} "$contents/Resources/"
+cat "$(brew --prefix lame)/.brew/lame.rb" > "$contents/Resources/lame-formula.rb" || exit 1
+echo "LAME 3.100 (LGPL v2), Homebrew build. Library ID changed to @rpath and signed ad hoc. https://lame.sourceforge.io/" > "$contents/Resources/LAME-NOTICE.txt"
+codesign --force --sign - "$lib"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ditto -c -k --keepParent "$app" "$tmp/Menta-macOS.zip"
