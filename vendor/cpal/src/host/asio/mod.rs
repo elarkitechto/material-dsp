@@ -42,9 +42,7 @@ impl Host {
         com::com_initialized();
         let _driver = self.asio.load_driver(name).map_err(|e| e.to_string())?;
         unsafe extern "C" {
-            // asio-sys builds the SDK as C++ (long __cdecl ASIOControlPanel(void)).
-            #[cfg_attr(target_env = "msvc", link_name = "?ASIOControlPanel@@YAJXZ")]
-            #[cfg_attr(target_env = "gnu", link_name = "_Z16ASIOControlPanelv")]
+            // The pinned Steinberg 2.3.5 SDK exports this function with C linkage.
             fn ASIOControlPanel() -> i32;
         }
         // SAFETY: the SDK uses the process-wide IASIO instance. The driver guard

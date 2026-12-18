@@ -87,8 +87,6 @@ jobs:
           rustc -vV | grep -Fx 'host: aarch64-apple-darwin'
           xcrun --find clang
           command -v cmake || brew install cmake
-          brew install lame
-          test -f /opt/homebrew/opt/lame/lib/libmp3lame.dylib
       - name: Check local package
         run: |
           cargo test --locked -p audio-engine --no-default-features

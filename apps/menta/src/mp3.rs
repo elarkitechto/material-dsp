@@ -39,6 +39,10 @@ fn library_path() -> Option<PathBuf> {
                 .join(name),
         );
     }
+    #[cfg(all(test, target_os = "macos"))]
+    if let Some(path) = std::env::var_os("MENTA_TEST_LAME") {
+        return Some(path.into());
+    }
     let beside = std::env::current_exe().ok()?.with_file_name(name);
     #[cfg(target_os = "macos")]
     if beside.parent()?.file_name()? == "MacOS" {

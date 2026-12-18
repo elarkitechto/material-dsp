@@ -21,12 +21,29 @@ version="0.1.${MENTA_PATCH:-0}"
 export MENTA_FFMPEG=/dev/null/disabled
 export CMAKE_POLICY_VERSION_MINIMUM="${CMAKE_POLICY_VERSION_MINIMUM:-3.5}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-../../target}"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# Use the same encoder sources as the Windows package.
+echo "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e  vendor/lame/lame-3.100.tar.gz" | shasum -a 256 -c -
+tar -xzf vendor/lame/lame-3.100.tar.gz -C "$tmp"
+encoder="$tmp/libmp3lame.dylib"
+(
+    cd "$tmp/lame-3.100"
+    sed -i '' '/^lame_init_old$/d' include/libmp3lame.sym
+    CFLAGS="-O3 -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types" \
+        ./configure --build=aarch64-apple-darwin --disable-frontend --disable-decoder --disable-static --enable-shared --prefix="$tmp/install"
+    make -C libmp3lame -j 3
+    cp -L libmp3lame/.libs/libmp3lame.dylib "$encoder"
+)
+install_name_tool -id @rpath/libmp3lame.dylib "$encoder"
+lipo -verify_arch arm64 "$encoder"
+if otool -L "$encoder" | grep -E '/opt/homebrew|/usr/local'; then exit 1; fi
+codesign --force --sign - "$encoder"
+export MENTA_TEST_LAME="$encoder"
 cargo test --locked --release
 cargo build --locked --release
 
 mkdir -p Menta
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
 app="$tmp/Menta.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$tmp/Menta.iconset"
@@ -62,18 +79,11 @@ cat > "$contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$contents/Info.plist"
-# Only the build machine needs Homebrew. Keep the encoder replaceable.
 mkdir -p "$contents/Frameworks"
 lib="$contents/Frameworks/libmp3lame.dylib"
-test "$(brew list --versions lame | awk '{print $2}' | cut -d_ -f1)" = 3.100
-cp -L "$(brew --prefix lame)/lib/libmp3lame.dylib" "$lib"
-chmod u+w "$lib"
-install_name_tool -id @rpath/libmp3lame.dylib "$lib"
-lipo -verify_arch arm64 "$lib"
-if otool -L "$lib" | grep -E '/opt/homebrew|/usr/local'; then exit 1; fi
+cp "$encoder" "$lib"
 cp vendor/lame/{LAME-LICENSE.txt,lame-3.100.tar.gz} "$contents/Resources/"
-cat "$(brew --prefix lame)/.brew/lame.rb" > "$contents/Resources/lame-formula.rb" || exit 1
-echo "LAME 3.100 (LGPL v2), Homebrew build. Library ID changed to @rpath and signed ad hoc. https://lame.sourceforge.io/" > "$contents/Resources/LAME-NOTICE.txt"
+echo "LAME 3.100 (LGPL v2), built from bundled source without the obsolete lame_init_old export. See build-macos.sh. https://lame.sourceforge.io/" > "$contents/Resources/LAME-NOTICE.txt"
 codesign --force --sign - "$lib"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
