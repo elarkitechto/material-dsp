@@ -36,7 +36,7 @@ encoder="$tmp/libmp3lame.dylib"
     cp -L libmp3lame/.libs/libmp3lame.dylib "$encoder"
 )
 install_name_tool -id @rpath/libmp3lame.dylib "$encoder"
-lipo -verify_arch arm64 "$encoder"
+lipo "$encoder" -verify_arch arm64
 if otool -L "$encoder" | grep -E '/opt/homebrew|/usr/local'; then exit 1; fi
 codesign --force --sign - "$encoder"
 export MENTA_TEST_LAME="$encoder"
