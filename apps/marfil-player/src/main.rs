@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod about_panel;
 mod host;
 mod interface;
 mod player;
@@ -147,6 +148,7 @@ enum Dialog {
     About,
     ScanReport,
     Shortcuts,
+    PreferencesShortcuts,
 }
 
 const VELOCITY_NOTE_FADE: Duration = Duration::from_millis(900);
@@ -173,7 +175,6 @@ struct App {
     devices: Devices,
     draft_devices: Devices,
     draft_display: [bool; 3],
-    about_feedback: Option<&'static str>,
     clipping_until: Option<Instant>,
     meter_peaks: [f32; 2],
     plugin_peak: f32,
@@ -231,7 +232,6 @@ impl App {
             devices: Devices::default(),
             draft_devices: Devices::default(),
             draft_display: [true, false, true],
-            about_feedback: None,
             clipping_until: None,
             meter_peaks: [0.; 2],
             plugin_peak: 0.,
@@ -436,9 +436,6 @@ impl App {
             self.refresh_devices(json!({"op":"devices"}));
             self.draft_devices = self.devices.clone();
             self.draft_display = [self.show_status_bar, self.focus.is_some(), self.show_wheels];
-        }
-        if dialog == Dialog::About {
-            self.about_feedback = None;
         }
         if dialog == Dialog::Sessions {
             self.command(json!({"op":"refreshSessions"}));
@@ -728,7 +725,16 @@ impl eframe::App for App {
     }
 }
 
+const ABOUT_VERSION: &str = concat!(
+    "Version ", env!("CARGO_PKG_VERSION"), " · Build ", env!("CARGO_PKG_VERSION_PATCH"),
+    " · ", env!("MARFIL_BUILD_DATE")
+);
+
 fn main() -> Result<(), eframe::Error> {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{ABOUT_VERSION}");
+        return Ok(());
+    }
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.first().is_some_and(|arg| arg == "--audio-host") {
         std::process::exit(i32::from(host::worker_main().is_err()));

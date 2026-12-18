@@ -21,3 +21,9 @@ The **Player** view shows notation, detected chords and inversions, MIDI key tra
 ## License
 
 Marfil Player source is licensed under the GNU Affero General Public License, version 3. See [LICENSE](LICENSE). Third-party components retain their own licenses and notices, including JUCE, the VST3 SDK and ASIO. See [third-party terms](../../docs/third-party.md). Release builds must include the applicable notices and provide corresponding source for the exact release.
+
+## Release numbering
+
+Use Python 3.9 or later. Both packaging scripts run `version.py` before compiling. The first build after a change to the application, its assets, native host, dependencies or packaging increments the patch number. Rebuilding identical sources keeps the same version. The patch number is also the build number in About. Development runs of Cargo alone do not reserve a version.
+
+Run `python version.py` once before committing a release. Commit Cargo.toml, Cargo.lock and release.txt together with the changes and changelog. Use the same commit for both platforms and tag it `marfil-vX.Y.Z`. CI checks the version before packaging.

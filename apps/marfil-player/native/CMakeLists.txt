@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.22)
 project(MarfilPlayerHost LANGUAGES C CXX)
 
 include(FetchContent)
+set(notices "Notices")
+if(APPLE)
+    set(notices "../Resources/Notices")
+endif()
 FetchContent_Declare(JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
     GIT_TAG d6181bde38d858c283c3b7bf699ce6340c050b5d)
@@ -39,4 +43,11 @@ if(WIN32)
     target_sources(marfil_host PRIVATE
         "${vst3_sdk}/public.sdk/source/vst/hosting/module.cpp"
         "${vst3_sdk}/public.sdk/source/vst/hosting/module_win32.cpp")
+endif()
+install(FILES "${JUCE_SOURCE_DIR}/LICENSE.md" DESTINATION "${notices}" RENAME JUCE-LICENSE.md COMPONENT MarfilRuntime)
+install(FILES "${JUCE_SOURCE_DIR}/modules/juce_audio_processors/format_types/VST3_SDK/LICENSE.txt"
+    DESTINATION "${notices}" RENAME VST3-LICENSE.txt COMPONENT MarfilRuntime)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../GPL-3.0.txt" DESTINATION "${notices}" COMPONENT MarfilRuntime)
+if(WIN32 AND MARFIL_ASIO)
+    install(FILES "${asio_SOURCE_DIR}/LICENSE.txt" DESTINATION "${notices}" RENAME ASIO-LICENSE.txt COMPONENT MarfilRuntime)
 endif()

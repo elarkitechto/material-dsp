@@ -16,6 +16,8 @@ if ($CMake -eq 'cmake' -and !(Get-Command cmake -ErrorAction SilentlyContinue)) 
     }
 }
 $project = $PSScriptRoot
+$version = python (Join-Path $project 'version.py')
+if ($LASTEXITCODE) { throw 'Version preparation failed' }
 $native = Join-Path $BuildRoot 'native'
 $dist = Join-Path $project 'dist/windows-x64'
 $env:CARGO_TARGET_DIR = Join-Path $BuildRoot 'target'
@@ -34,3 +36,6 @@ Copy-Item (Join-Path $project 'src/assets/streamline/Material-Symbols-LICENSE.tx
 Copy-Item (Join-Path $project 'src/assets/Barlow-OFL.txt') (Join-Path $dist 'Barlow-OFL.txt')
 Copy-Item (Join-Path $project 'src/assets/Bravura-LICENSE.txt') (Join-Path $dist 'Bravura-LICENSE.txt')
 Copy-Item (Join-Path $project 'LICENSE') (Join-Path $dist 'LICENSE.txt')
+if ((Get-Item "$dist/marfil-player.exe").VersionInfo.FileVersion -ne $version) {
+    throw 'Marfil Player executable version mismatch'
+}

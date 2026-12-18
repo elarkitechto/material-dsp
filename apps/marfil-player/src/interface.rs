@@ -1138,21 +1138,21 @@ Plug-in output before host gain: {}",
             Dialog::Instruments | Dialog::Sessions => [65., 41., 1070., 638.],
             Dialog::Preferences => PREFERENCES_PANEL,
             Dialog::SaveSession | Dialog::DeleteSession => [350., 250., 500., 232.],
-            Dialog::About => [310., 177., 580., 398.],
+            Dialog::About => [198., 112., 804., 496.],
             Dialog::ScanReport => [145., 91., 910., 544.],
-            Dialog::Shortcuts => [320., 87., 560., 578.],
+            Dialog::Shortcuts | Dialog::PreferencesShortcuts => [320., 87., 560., 578.],
         };
         let [x, y, w, h] = bounds;
         let c = if matches!(
             dialog,
-            Dialog::Preferences | Dialog::SaveSession | Dialog::DeleteSession | Dialog::Shortcuts
+            Dialog::Preferences | Dialog::SaveSession | Dialog::DeleteSession | Dialog::Shortcuts | Dialog::PreferencesShortcuts
         ) {
             window.rigid(bounds)
         } else {
             window
         };
         let panel = if dialog == Dialog::About {
-            Rect::from_center_size(full.center(), vec2(580., 398.) * window.scale())
+            Rect::from_center_size(full.center(), vec2(w, h) * window.scale())
         } else {
             c.rect(x, y, w, h)
         };
@@ -1167,6 +1167,7 @@ Plug-in output before host gain: {}",
             })
         {
             self.dialog = match dialog {
+                Dialog::PreferencesShortcuts => Some(Dialog::Preferences),
                 Dialog::ScanReport => Some(Dialog::Instruments),
                 Dialog::DeleteSession => Some(Dialog::Sessions),
                 _ => None,
@@ -1198,9 +1199,9 @@ Plug-in output before host gain: {}",
                 self.save_dialog(ui, c);
             }
             Dialog::DeleteSession => self.delete_session_dialog(ui, c),
-            Dialog::About => self.about_modal(ui, panel, window.scale(), window.scale()),
+            Dialog::About => self.about_modal(ui, panel, window.scale()),
             Dialog::ScanReport => self.scan_report_dialog(ui, c),
-            Dialog::Shortcuts => self.shortcuts_dialog(ui, c),
+            Dialog::Shortcuts | Dialog::PreferencesShortcuts => self.shortcuts_dialog(ui, c),
         }
         if !self.error.is_empty() {
             let message = if dialog == Dialog::Preferences {
@@ -1274,211 +1275,32 @@ Plug-in output before host gain: {}",
             y += 6.;
         }
         if action(ui, c, [760., 614., 96., 30.], "Done", true, true) {
-            self.dialog = None;
+            self.dialog = (self.dialog == Some(Dialog::PreferencesShortcuts))
+                .then_some(Dialog::Preferences);
         }
     }
 
-    const SUPPORT_MESSAGE: &str = "MARFIL is free to use. If you enjoy playing it, consider supporting its continued development and my future creative projects.";
-
-    fn about_modal(&mut self, ui: &mut Ui, panel: Rect, scale: f32, wordmark_scale: f32) {
-        let c = Canvas {
-            origin: panel.min,
-            sx: scale,
-            sy: scale,
+    fn about_modal(&mut self, ui: &mut Ui, panel: Rect, scale: f32) {
+        use about_panel::Action;
+        let about = about_panel::Panel {
+            name: "Marfil Player",
+            title_font: FontFamily::Name(WORDMARK_FONT.into()),
+            version: crate::ABOUT_VERSION,
+            description: "Virtual Instrument Host",
+            back_label: "Back",
+            colors: [DARK, IVORY, METER_ORANGE],
+            icons: ("Free icons from Streamline", "https://www.streamlinehq.com/"),
+            notices: &[
+                "The instrument host uses JUCE (GNU AGPL v3) and the bundled Steinberg VST3 SDK (GNU GPL v3).",
+                "Material Symbols by Google, including artwork from Streamline, are licensed under the Apache License 2.0.",
+                "Barlow © 2017 The Barlow Project Authors. Bravura © 2026 Steinberg Media Technologies GmbH. Both fonts are licensed under the SIL Open Font License 1.1.",
+            ],
         };
-        let muted = IVORY.gamma_multiply(0.76);
-        let centered = Align2::CENTER_CENTER;
-        let version = format!(
-            "Version {} · Build {} · {}",
-            env!("CARGO_PKG_VERSION"),
-            option_env!("MARFIL_BUILD_NUMBER").unwrap_or("local"),
-            option_env!("MARFIL_BUILD_DATE").unwrap_or(std::env::consts::OS),
-        );
-        ui.painter().text(
-            c.point(290., 38.),
-            centered,
-            WORDMARK,
-            FontId::new(33. * wordmark_scale, FontFamily::Name(WORDMARK_FONT.into())),
-            METER_ORANGE,
-        );
-        ui.painter().text(
-            c.point(290., 73.),
-            centered,
-            &version,
-            FontId::new(11. * scale, FontFamily::Name("Dynamics".into())),
-            IVORY.gamma_multiply(0.60),
-        );
-        c.text(
-            ui,
-            290.,
-            109.,
-            centered,
-            "Designed and developed by Genaro Ochoa",
-            17.,
-            IVORY,
-        );
-        c.text(
-            ui,
-            290.,
-            135.,
-            centered,
-            "An independent exploration of music, software and technology.",
-            13.,
-            muted,
-        );
-        ui.put(
-            c.rect(175., 147., 230., 24.),
-            Hyperlink::from_label_and_url(
-                RichText::new("Free icons from Streamline").size(12. * scale),
-                "https://www.streamlinehq.com/",
-            ),
-        );
-        let site_label = "labs.genaroochoa.com";
-        let site_font = FontId::proportional(14. * scale);
-        let label_width = ui
-            .painter()
-            .layout_no_wrap(site_label.into(), site_font.clone(), METER_ORANGE)
-            .size()
-            .x
-            / scale;
-        let site_rect = c.rect(290. - label_width / 2. - 18., 168., label_width + 28., 26.);
-        let site = ui
-            .scope(|ui| {
-                ui.visuals_mut().hyperlink_color = METER_ORANGE;
-                ui.put(
-                    site_rect,
-                    Link::new(RichText::new(site_label).font(site_font)),
-                )
-            })
-            .inner;
-        let arrow_start = pos2(
-            site_rect.right() - 11. * scale,
-            site_rect.center().y + 3. * scale,
-        );
-        ui.painter().arrow(
-            arrow_start,
-            vec2(6., -6.) * scale,
-            Stroke::new(1.2 * scale, METER_ORANGE),
-        );
-        c.text(ui, 290., 195., centered, "© 2026 Genaro Ochoa", 12., muted);
-        c.line(ui, 32., 212., 548., 212., Color32::from_rgb(74, 55, 43));
-
-        ui.put(
-            c.rect(42., 223., 496., 52.),
-            Label::new(
-                RichText::new(Self::SUPPORT_MESSAGE)
-                    .size(14. * scale)
-                    .color(IVORY),
-            )
-            .halign(Align::Center)
-            .wrap(),
-        );
-        let support_rect = c.rect(208., 288., 164., 36.);
-        // Keep the cursor and fill stable across redraws, including the button's inside edge.
-        let pointer = ui.input(|input| input.pointer.hover_pos());
-        let over_support = pointer.is_some_and(|pos| support_rect.contains(pos));
-        if over_support || pointer.is_some_and(|pos| site_rect.contains(pos)) {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
-        let support_hover_fill = DARK.lerp_to_gamma(METER_ORANGE, 0.24);
-        let support_fill = if over_support {
-            let pressing_support = ui.input(|input| {
-                input.pointer.primary_down()
-                    && input
-                        .pointer
-                        .press_origin()
-                        .is_some_and(|pos| support_rect.contains(pos))
-            });
-            if pressing_support {
-                DARK.lerp_to_gamma(METER_ORANGE, 0.12)
-            } else {
-                support_hover_fill
-            }
-        } else {
-            DARK
-        };
-        let heart = Atom::paint(vec2(20., 14.) * scale, |ui, args| {
-            let center = args.rect.center() - vec2(3., 0.) * scale;
-            let curves = [
-                [[0., -2.8], [-4., -8.], [-10., -2.], [0., 5.5]],
-                [[0., 5.5], [10., -2.], [4., -8.], [0., -2.8]],
-            ];
-            for curve in curves {
-                ui.painter()
-                    .add(egui::epaint::CubicBezierShape::from_points_stroke(
-                        curve.map(|[x, y]| center + vec2(x, y) * scale),
-                        false,
-                        Color32::TRANSPARENT,
-                        Stroke::new(1.25 * scale, METER_ORANGE),
-                    ));
-            }
-        });
-        let support = ui.put(
-            support_rect,
-            Button::new((
-                heart,
-                RichText::new("Support my work")
-                    .size(14. * scale)
-                    .color(METER_ORANGE),
-            ))
-            .fill(support_fill)
-            .stroke(Stroke::NONE)
-            .corner_radius(8. * scale),
-        );
-        let border_color = if over_support || support.has_focus() {
-            METER_ORANGE.lerp_to_gamma(IVORY, 0.21)
-        } else {
-            METER_ORANGE
-        };
-        let mut outline = Vec::new();
-        egui::epaint::tessellator::path::rounded_rectangle(
-            &mut outline,
-            egui::epaint::RoundedRect::new(support_rect.shrink(0.6 * scale), 8. * scale),
-        );
-        outline.push(outline[0]);
-        ui.painter().extend(Shape::dashed_line(
-            &outline,
-            Stroke::new(1.2 * scale, border_color),
-            4. * scale,
-            3. * scale,
-        ));
-        if site.clicked() || support.clicked() {
-            ui.ctx()
-                .open_url(OpenUrl::new_tab("https://labs.genaroochoa.com"));
-        }
-
-        if let Some(feedback) = self.about_feedback {
-            c.text(ui, 290., 335., centered, feedback, 12., muted);
-        }
-        let copy = ui
-            .put(
-                c.rect(32., 347., 112., 30.),
-                Button::new(
-                    RichText::new("Copy diagnostics")
-                        .size(12. * scale)
-                        .color(muted),
-                )
-                .frame(false),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand);
-        if copy.clicked() {
-            let diagnostics = format!(
-                "Marfil Player {version}\n{} · {}\nAudio system: {}\nOutput: {}\nSample rate: {} Hz\nBuffer: {} samples",
-                std::env::consts::OS,
-                std::env::consts::ARCH,
-                self.devices.api,
-                self.devices.output,
-                self.devices.rate,
-                self.devices.buffer,
-            );
-            ui.ctx().copy_text(diagnostics);
-            self.about_feedback = Some("Diagnostics copied.");
-        }
-        if button(ui, c.rect(212.5, 347., 155., 30.), "Keyboard Shortcuts…", false, true) {
-            self.open(Dialog::Shortcuts);
-        }
-        if button(ui, c.rect(460., 347., 88., 30.), "Done", false, true) {
-            self.dialog = None;
+        let audio = format!("\nAudio system: {}\nOutput: {}\nSample rate: {} Hz\nBuffer: {} samples",
+            self.devices.api, self.devices.output, self.devices.rate, self.devices.buffer);
+        match about.show(ui, panel.center(), scale, Some(&audio)) {
+            Action::Close => self.dialog = None,
+            Action::None => {}
         }
     }
 
@@ -1766,6 +1588,26 @@ Plug-in output before host gain: {}",
             PREFERENCES_FOOTER - 16.,
             MODAL_DIVIDER,
         );
+        // Errors take precedence in the same footer space.
+        if self.error.is_empty() {
+            let label = "Keyboard Shortcuts";
+            let shortcuts = ui.interact(
+                c.rect(LEFT, PREFERENCES_FOOTER, 132., FIELD_HEIGHT),
+                ui.scope_id().with("preferences-shortcuts"),
+                Sense::click(),
+            ).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("F1");
+            shortcuts.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+            let color = if shortcuts.hovered() || shortcuts.has_focus() {
+                METER_ORANGE
+            } else {
+                DARK.lerp_to_gamma(IVORY, 0.68)
+            };
+            c.text(ui, LEFT, PREFERENCES_FOOTER + FIELD_HEIGHT / 2.,
+                Align2::LEFT_CENTER, label, 13., color);
+            if shortcuts.clicked() {
+                self.dialog = Some(Dialog::PreferencesShortcuts);
+            }
+        }
         if action(
             ui,
             c,

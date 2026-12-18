@@ -2,9 +2,10 @@
 set -eu
 
 project=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+version=$(python3 "$project/version.py")
 build_root=${MARFIL_BUILD_ROOT:-"$project/build"}
 app="$project/dist/Marfil Player.app/Contents"
-export CARGO_TARGET_DIR="$build_root/target"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$build_root/target}"
 cmake -S "$project/native" -B "$build_root/native" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$build_root/native" --config Release --parallel
 cargo build --release --locked --manifest-path "$project/Cargo.toml"
@@ -16,7 +17,7 @@ cp "$project/src/assets/streamline/Material-Symbols-LICENSE.txt" "$app/Resources
 cp "$project/src/assets/Barlow-OFL.txt" "$app/Resources/Barlow-OFL.txt"
 cp "$project/src/assets/Bravura-LICENSE.txt" "$app/Resources/Bravura-LICENSE.txt"
 cp "$project/LICENSE" "$app/Resources/LICENSE.txt"
-cat > "$app/Info.plist" <<'PLIST'
+cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -26,7 +27,8 @@ cat > "$app/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>Marfil Player</string>
   <key>CFBundleIconFile</key><string>Marfil.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
