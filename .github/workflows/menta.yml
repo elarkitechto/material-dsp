@@ -50,7 +50,7 @@ jobs:
           cargo build --locked -p menta --release
           if ((Get-Item target/release/menta.exe).VersionInfo.FileVersion -ne "0.1.$patch") { throw 'Invalid version' }
           if ($patch) {
-            if ((Get-FileHash apps/menta/vendor/lame/libmp3lame.dll).Hash -ne 'AF486CFF2A070D7D101D4C2C4EC41D2B4FBC45DF9453EFBF76019054404D4663') { throw 'Invalid LAME binary' }
+            if ((Get-FileHash apps/menta/vendor/lame/libmp3lame.dll).Hash -ne '330D2027F8E15150FAFEFAB564BF583A347BF15BB5211638AFA173881413A354') { throw 'Invalid LAME binary' }
             New-Item -ItemType Directory Menta
             Copy-Item target/release/menta.exe Menta/Menta.exe
             Copy-Item LICENSE,apps/menta/assets/*.txt,apps/menta/assets/*.zip,apps/menta/vendor/lame/* Menta
@@ -106,6 +106,8 @@ jobs:
           python3 - "$app/Contents/Frameworks/libmp3lame.dylib" <<'PY'
           import ctypes as c, sys
           lib = c.CDLL(sys.argv[1])
+          lib.get_lame_version.restype = c.c_char_p
+          assert lib.get_lame_version() == b'4.1'
           lib.lame_init.restype = c.c_void_p
           handle = c.c_void_p(lib.lame_init())
           assert handle.value and lib.lame_init_params(handle) == 0

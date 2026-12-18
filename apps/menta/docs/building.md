@@ -16,7 +16,7 @@ The setup script verifies Steinberg’s ASIO 2.3.5 archive and sets CPAL_ASIO_DI
 
 ## macOS on Apple Silicon
 
-Install Xcode command line tools, Rust via rustup and Homebrew. Run these commands in a shell.
+For development with cargo run, install Xcode command line tools, Rust via rustup and Homebrew. End users only need the application bundle.
 
     brew install cmake lame
     export CMAKE_POLICY_VERSION_MINIMUM=3.5
@@ -35,4 +35,4 @@ Ordinary builds and tests never reserve a release number. Ignored tests require 
 
 Push a release branch named `release/menta-0.1.N` after recording the Windows build number and its date in the changelog. The Menta workflow uses the recorded number and date for both platforms. A manual workflow run also builds the recorded version. Use it only on the corresponding release commit. Ordinary pushes and pull requests test development builds.
 
-Download both workflow artifacts and extract the outer archives. Attach the inner ZIP files to a draft with tag `menta-v0.1.N` targeting the tested commit. Verify the version in About, test playback and export on disposable audio, and include SHA-256 checksums before publishing. The macOS package uses ad hoc signing. The packaging script builds LAME 3.100 from the included source archive. The signed application includes its own encoder under Contents/Frameworks.
+Download both workflow artifacts and extract the outer archives. Attach the inner ZIP files to a draft with tag `menta-v0.1.N` targeting the tested commit. Verify the version in About, test playback and export on disposable audio, and include SHA-256 checksums before publishing. The macOS package uses ad hoc signing. The packaging script builds LAME 4.1 from the included source archive. The signed application includes its own encoder under Contents/Frameworks.

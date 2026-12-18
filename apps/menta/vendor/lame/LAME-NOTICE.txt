@@ -1,7 +1,8 @@
-LAME 3.100, https://lame.sourceforge.io/
-Dynamic encoder distributed separately under the GNU Library General Public License v2.
-See LAME-LICENSE.txt. Upstream source archive and conda-forge build recipe with patches included.
-Unmodified Windows x64 library from
-https://conda.anaconda.org/conda-forge/win-64/lame-3.100-hcfcfb64_1003.tar.bz2
-Package SHA256 824988A396B97BB9138823A1B3AABD8326E06DA5834B3011253D72BB45FD3A88
-Source SHA256 DDFE36CAB873794038AE2C1210557AD34857A4B6BDC515785D1DA9E175B1DA1E
+LAME 4.1, https://lame.sourceforge.io/ (LGPL v2 or later)
+Source https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz
+SHA256 9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11
+Windows x64 build from the unmodified archive with Visual Studio 2022 Build Tools
+MSBuild.exe vc_solution/vs_libmp3lame_dll.vcxproj /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:HaveMpg123=false
+Output output/x64/Release/libmp3lame.dll
+Mac arm64 build instructions in build-macos.sh.
+To use a modified Windows library, update its size and SHA-256 in src/mp3.rs and build.ps1, then rebuild Menta.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.56 · 2026-12-17
+
+- Use LAME 4.1 on Windows x64 and Apple Silicon. Both packages include the encoder and its source archive. MP3 export needs no separate installation.
+
 ## 0.1.55 · 2026-12-17
 
 - Bundle the LAME encoder with Menta for macOS. MP3 export works without a separate installation.

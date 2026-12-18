@@ -5,7 +5,7 @@ Cargo.lock records the Rust dependency versions. Each dependency has its own lic
 - cpal 0.18.2 is Apache-2.0. Its ASIO stream implementation is modified. The Windows host exposes the selected driver control panel through ASIOControlPanel.
 - plughost-formats and plughost-helper 0.3.3 are MIT OR Apache-2.0. Their VST3 hosting and Windows editor implementations are modified.
 - symphonia-bundle-mp3 0.5.5 is MPL-2.0. Its MP3 implementation is modified. The corresponding source archive is included in apps/menta/assets.
-- The Windows LAME encoder is dynamically loaded. Its LGPL license, source archive, build recipe, recipe license and provenance are in apps/menta/vendor/lame.
+- Both platforms dynamically load LAME 4.1. Its LGPL license, source archive, build instructions and provenance are in apps/menta/vendor/lame.
 - Font, icon and codec notices are in apps/menta/assets.
 
 Windows ASIO builds require the Steinberg ASIO SDK, downloaded separately by apps/menta/setup-asio.ps1. The SDK is not included in this repository. Menta uses the GPL-3.0 option for ASIO. Include the applicable notices and provide corresponding source for the exact release when distributing builds that include ASIO.

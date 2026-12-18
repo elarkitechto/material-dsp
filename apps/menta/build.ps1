@@ -38,7 +38,7 @@ try {
     $env:MENTA_DATE = Get-Date -Format 'yyyy-MM-dd'
     $codecDir = Join-Path $PSScriptRoot 'vendor/lame'
     $dll = Join-Path $codecDir 'libmp3lame.dll'
-    if ((Get-FileHash -LiteralPath $dll).Hash -ne 'AF486CFF2A070D7D101D4C2C4EC41D2B4FBC45DF9453EFBF76019054404D4663') {
+    if ((Get-FileHash -LiteralPath $dll).Hash -ne '330D2027F8E15150FAFEFAB564BF583A347BF15BB5211638AFA173881413A354') {
         throw 'Unexpected LAME binary'
     }
     cargo test --locked --quiet
@@ -62,7 +62,7 @@ try {
             $streams += [IO.File]::Open($path,'OpenOrCreate','ReadWrite','None')
         }
         # Deploy the optional encoder only after all executable locks are held.
-        $support = @('LAME-LICENSE.txt','LAME-NOTICE.txt','RECIPE-LICENSE.txt','lame-3.100.tar.gz','lame-recipe.tar.gz','libmp3lame.dll') |
+        $support = @('LAME-LICENSE.txt','LAME-NOTICE.txt','lame-4.1.tar.gz','libmp3lame.dll') |
             ForEach-Object { Join-Path $codecDir $_ }
         $support += Join-Path $PSScriptRoot '../../LICENSE'
         foreach ($notice in @('id3-LICENSE.txt','FLAC-LICENSE.txt','libflac-sys-LICENSE.txt','MPL-2.0.txt','Symphonia-0.5.5-menta1.zip')) {

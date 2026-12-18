@@ -114,10 +114,10 @@ pub fn encode(a: &Audio, opt: &Export, rate: u32, file: &mut File) -> Result<boo
             return Ok(false);
         };
         let mut hash = Sha256::new();
-        if dll.metadata()?.len() != 529920
+        if dll.metadata()?.len() != 486400
             || std::io::copy(&mut dll, &mut hash).is_err()
             || format!("{:X}", hash.finalize())
-                != "AF486CFF2A070D7D101D4C2C4EC41D2B4FBC45DF9453EFBF76019054404D4663"
+                != "330D2027F8E15150FAFEFAB564BF583A347BF15BB5211638AFA173881413A354"
         {
             return Ok(false);
         }
