@@ -1325,3 +1325,38 @@ fn album_shared_cut_has_two_independent_handles() {
     drag(&mut s, end, cut - 3.);
     assert_ne!(s.app.docs[0].snap.a.marks[0].duration, 19200);
 }
+
+#[test]
+fn punch_record_keeps_timeline_and_undo() {
+    for (at, frames, end) in [(12000, 6000, 18000), (45000, 12000, 57000), (48000, 6000, 54000)] {
+        let mut s = Screen::new();
+        let app = &mut s.app;
+        app.docs[0].pos = at;
+        app.docs[0].view = [at - 12000, (at + 12000).min(48000)];
+        let view = app.docs[0].view;
+        app.desk.record_at = Some(at);
+        app.desk.new_rate = 48000;
+        app.desk.new_channels = 2;
+        app.desk.record_bits = 32;
+        app.desk.capture = Some(crate::capture::Capture::simulated(frames, 48000));
+        s.draw(vec![]);
+        s.draw(vec![]);
+        assert_eq!(s.app.docs[0].snap.a.len(), 48000);
+        s.app.capture_command("Stop", false, false);
+        assert_eq!(s.app.docs.len(), 1);
+        let d = &mut s.app.docs[0];
+        assert_eq!(d.view[1] - d.view[0], view[1] - view[0]);
+        assert_eq!(d.pos, end);
+        assert_eq!(d.sel, [end; 2]);
+        assert_eq!(d.snap.a.len(), end.max(48000));
+        assert_eq!(d.snap.a.x.sample(at * 2 - 1), 0.1);
+        assert_eq!(d.snap.a.x.sample(at * 2), 0.5);
+        assert_eq!(d.snap.a.x.sample(end * 2 - 1), 0.5);
+        if end < 48000 {
+            assert_eq!(d.snap.a.x.sample(end * 2), 0.1);
+        }
+        d.undo(false).unwrap();
+        assert_eq!(d.snap.a.len(), 48000);
+        assert_eq!(d.snap.a.x.sample(90000), 0.1);
+    }
+}

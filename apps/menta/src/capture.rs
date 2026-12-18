@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::*},
 };
 pub struct Capture {
-    stream: cpal::Stream,
+    stream: Option<cpal::Stream>,
     pub paused: Arc<AtomicBool>,
     pub peaks: Vec<[(f32, f32); 2]>,
     data: Arc<[AtomicU32]>,
@@ -88,7 +88,7 @@ impl Capture {
         };
         stream.play()?;
         Ok(Self {
-            stream,
+            stream: Some(stream),
             paused,
             peaks: vec![],
             data,
@@ -97,6 +97,19 @@ impl Capture {
             sr,
             ch,
         })
+    }
+    #[cfg(test)]
+    pub fn simulated(frames: usize, sr: u32) -> Self {
+        Self {
+            stream: None,
+            paused: Default::default(),
+            peaks: vec![],
+            data: (0..frames * 2).map(|_| AtomicU32::new(0.5f32.to_bits())).collect(),
+            count: Arc::new(AtomicUsize::new(frames * 2)),
+            failed: Default::default(),
+            sr,
+            ch: 2,
+        }
     }
     pub fn update(&mut self) -> [f32; 2] {
         let mut now = [0f32; 2];
@@ -119,6 +132,25 @@ impl Capture {
     }
     pub fn limit(&self) -> usize {
         self.data.len() / self.ch
+    }
+    // Only read frames published by the callback before this paint started.
+    pub fn bounds(&self, channel: usize, mut i: usize, end: usize) -> (f32, f32) {
+        let mut lo = f32::INFINITY;
+        let mut hi = f32::NEG_INFINITY;
+        while i < end {
+            if i % 256 == 0 && i + 256 <= end && i / 256 < self.peaks.len() {
+                let (a, b) = self.peaks[i / 256][channel];
+                lo = lo.min(a);
+                hi = hi.max(b);
+                i += 256;
+            } else {
+                let v = f32::from_bits(self.data[i * self.ch + channel].load(Relaxed));
+                lo = lo.min(v);
+                hi = hi.max(v);
+                i += 1;
+            }
+        }
+        (lo, hi)
     }
     pub fn finish(self) -> Audio {
         drop(self.stream);

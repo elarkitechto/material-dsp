@@ -581,7 +581,7 @@ impl App {
         );
         self.desk.editor_area = Some(area);
         self.panel_focus(u, area, None);
-        if self.desk.capture.is_none() {
+        if self.desk.capture.is_none() || self.desk.record_at.is_some() {
             self.wave(u, area, cmd);
         }
         if self.desk.focus.is_none() {

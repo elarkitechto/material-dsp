@@ -10,15 +10,10 @@ fn main() {
     let date = env::var("MENTA_DATE").unwrap_or_else(|_| "Development".into());
     println!("cargo:rustc-env=MENTA_VERSION=0.1.{patch}");
     println!("cargo:rustc-env=MENTA_DATE={date}");
-    let asset = if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        "assets/mac.png"
-    } else {
-        "assets/candy.png"
-    };
-    println!("cargo:rerun-if-changed={asset}");
-    let art = image::open(asset).expect("Menta app icon");
-    // Fill the shell icon slot up to the candy silhouette, leaving the macOS card intact.
-    let art = if asset.ends_with("candy.png") {
+    // About always uses the candy silhouette. Only the macOS app icon has a card.
+    println!("cargo:rerun-if-changed=assets/candy.png");
+    let art = image::open("assets/candy.png").expect("Menta candy");
+    let art = {
         let mut bounds = (art.width(), art.height(), 0, 0);
         for (x, y, px) in art.to_rgba8().enumerate_pixels() {
             if px[3] > 150 {
@@ -38,8 +33,6 @@ fn main() {
             side,
             side,
         )
-    } else {
-        art
     };
     let render = |n: usize| {
         art.resize_exact(n as u32, n as u32, image::imageops::FilterType::Lanczos3)
@@ -49,7 +42,15 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("about.rgba"), render(512)).unwrap();
-    fs::write(out.join("mark.rgba"), render(128)).unwrap();
+    let mark = if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=assets/mac.png");
+        image::open("assets/mac.png").expect("Menta Dock icon")
+            .resize_exact(128, 128, image::imageops::FilterType::Lanczos3)
+            .into_rgba8().into_raw()
+    } else {
+        render(128)
+    };
+    fs::write(out.join("mark.rgba"), mark).unwrap();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

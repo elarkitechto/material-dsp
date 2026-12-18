@@ -11,6 +11,49 @@ pub(super) fn marker(p: &Painter, x: f32, y: f32, scale: f32, c: Color32) {
         Stroke::NONE,
     ));
 }
+// Keep the document and undo history untouched until Stop.
+pub(super) fn take_view([left, right]: [usize; 2], len: usize, head: usize) -> [usize; 2] {
+    let span = (right - left).max(1).min(len);
+    let start = if head < left {
+        head.saturating_sub(span / 10)
+    } else {
+        left.max(head.saturating_sub(span - span / 10))
+    };
+    let start = start.min(len - span);
+    [start, start + span]
+}
+
+struct LiveTake<'a> {
+    input: &'a crate::capture::Capture,
+    start: usize,
+    end: usize,
+    frames: usize,
+}
+
+impl LiveTake<'_> {
+    fn bounds(&self, d: &Doc, c: usize, i: usize, e: usize) -> (f32, f32) {
+        if self.start == self.end || e <= self.start || i >= self.end {
+            return d.minmax(c, i, e);
+        }
+        let source = |t: usize| {
+            (t.saturating_sub(self.start) as u64 * self.input.sr as u64
+                / d.snap.a.sr as u64) as usize
+        };
+        let first = source(i).min(self.frames - 1);
+        let last = source(e.min(self.end)).clamp(first + 1, self.frames);
+        let (mut lo, mut hi) = self.input.bounds(c, first, last);
+        // A pixel can straddle either punch boundary.
+        for (l, r) in [(i, self.start), (self.end, e)] {
+            if l < r {
+                let (a, b) = d.minmax(c, l, r);
+                lo = lo.min(a);
+                hi = hi.max(b);
+            }
+        }
+        (lo, hi)
+    }
+}
+
 fn draw_signal(
     p: &Painter,
     d: &Doc,
@@ -22,6 +65,7 @@ fn draw_signal(
     wave: Color32,
     gain: f32,
     fade: Option<Fade>,
+    live: Option<&LiveTake>,
 ) {
     let q = p.with_clip_rect(r);
     let width = r.width().ceil() as usize;
@@ -54,10 +98,14 @@ fn draw_signal(
     };
     if n < width {
         let mut prev = None;
-        for i in l..h {
+        let end = live.map_or(h, |t| h.min(t.end.max(d.snap.a.len())));
+        for i in l..end {
             let pt = pos2(
                 r.left() + (i - l) as f32 * r.width() / n as f32,
-                y(d.snap.a.x.sample(i * d.snap.a.ch + c), i),
+                y(match live {
+                    Some(t) if (t.start..t.end).contains(&i) => t.bounds(d, c, i, i + 1).0,
+                    _ => d.snap.a.x.sample(i * d.snap.a.ch + c),
+                }, i),
             );
             if let Some(last) = prev {
                 q.line_segment([last, pt], (1.35, color(i)));
@@ -72,8 +120,15 @@ fn draw_signal(
     let mut mesh = Mesh::default();
     for j in 0..=width {
         let i = l + j.min(width - 1) * n / width;
-        let e = l + (j + 1).min(width) * n / width;
-        let (lo, hi) = d.minmax(c, i, e);
+        let mut e = l + (j + 1).min(width) * n / width;
+        if let Some(t) = live {
+            let end = t.end.max(d.snap.a.len());
+            if i >= end {
+                break;
+            }
+            e = e.min(end);
+        }
+        let (lo, hi) = live.map_or_else(|| d.minmax(c, i, e), |t| t.bounds(d, c, i, e));
         let x = r.left() + j as f32;
         let idx = mesh.vertices.len() as u32;
         let col = color(i);
@@ -163,7 +218,10 @@ impl App {
             ("Play", 48.),
             ("Record", 80.),
         ] {
-            if !self.command_available(name) {
+            if self.desk.capture.is_some() && matches!(name, "Pause" | "Stop" | "Record") {
+                continue;
+            }
+            if self.desk.capture.is_some() || !self.command_available(name) {
                 inactive_icon(
                     u,
                     tx + offset * if w < 700. { 0.88 } else { 1. },
@@ -224,7 +282,16 @@ impl App {
             }
             block(u, rect(r.right() - dx, y + 11., 1., 18.), GRID);
         }
-        if let Some(d) = self.docs.get_mut(self.idx) {
+        let live = self.desk.record_at.zip(self.desk.capture.as_ref()).map(|(start, input)| {
+            let frames = input.frames();
+            let end = start + (frames as f64 * self.desk.new_rate as f64 / input.sr as f64).round() as usize;
+            LiveTake { input, start, end, frames }
+        });
+        if let Some(t) = &live {
+            u.painter().text(pos2(left + 10., y + 20.), Align2::LEFT_CENTER,
+                if self.desk.samples { t.end.to_string() } else { time(t.end, self.desk.new_rate) },
+                FontId::monospace(16.), M);
+        } else if let Some(d) = self.docs.get_mut(self.idx) {
             let tr = rect(left + 10., y + 6., 104., 28.);
             let mut clock = child(u, tr, "transport-clock");
             clock.style_mut().override_font_id = Some(FontId::monospace(16.));
@@ -253,9 +320,14 @@ impl App {
             }
             return;
         };
-        d.scale.resize(&mut d.view, d.snap.a.len(), body.width());
+        if live.is_none() {
+            d.scale.resize(&mut d.view, d.snap.a.len(), body.width());
+        }
         let a = &d.snap.a;
-        let n = a.len();
+        // Reserve visible space ahead of the head without writing silence.
+        let n = live.as_ref().map_or(a.len(), |t| {
+            a.len().max(t.end + (d.view[1] - d.view[0]) / 10)
+        });
         let k = a.ch;
         let sr = a.sr;
         if let Some(player) = &self.player {
@@ -264,7 +336,7 @@ impl App {
                 follow(&mut d.view, n, d.pos, o.centered);
             }
         }
-        let [l, h] = d.view;
+        let [l, h] = live.as_ref().map_or(d.view, |t| take_view(d.view, n, t.end));
         let span = h - l;
         let (major, minor) = ruler::steps(span, body.width(), sr, self.desk.samples);
         let inner = nav.shrink2(vec2(0., 1.));
@@ -301,9 +373,10 @@ impl App {
                 wave,
                 self.desk.gain,
                 None,
+                live.as_ref(),
             );
         }
-        u.painter().vline(navx(d.pos), inner.y_range(), (1., RED));
+        u.painter().vline(navx(live.as_ref().map_or(d.pos, |t| t.end)), inner.y_range(), (1., RED));
         let visible = Rect::from_x_y_ranges(navx(l)..=navx(h), nav.y_range());
         u.painter()
             .rect_filled(visible, 0., Color32::from_white_alpha(22));
@@ -458,7 +531,6 @@ impl App {
         {
             u.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
-        bar.context_menu(|ui| ruler::time_menu(ui, &mut self.desk, cmd, true));
         if bar.clicked()
             && let Some(pt) = bar.interact_pointer_pos()
         {
@@ -690,6 +762,7 @@ impl App {
                 wave,
                 self.desk.gain,
                 fade,
+                live.as_ref(),
             );
             if c > 0 {
                 u.painter().hline(
@@ -914,7 +987,11 @@ impl App {
                 3.,
             ));
         }
-        let xx = x(d.pos);
+        let xx = x(live.as_ref().map_or(d.pos, |t| t.end));
+        let recording = live.is_some();
+        if !recording {
+            bar.context_menu(|ui| ruler::time_menu(ui, &mut self.desk, cmd, true));
+        }
         p.vline(xx, body.y_range(), (1., RED));
         flag(&p, xx, body.top() - 15., YELLOW);
         if let Some((index, label)) = action {
@@ -979,7 +1056,7 @@ impl App {
                 ));
             }
         }
-        if !o.show_hud
+        if recording || !o.show_hud
             || o.ranges_only && d.sel[0] == d.sel[1]
             || body.height() < 31.
             || body.width() < 155.
@@ -1082,11 +1159,22 @@ pub(super) fn fade_bend(dy: f32) -> f32 {
 
 impl App {
     pub(super) fn recording_editor(&mut self, u: &mut Ui, r: Rect, cmd: &mut String) {
+        if self.desk.record_at.is_some() {
+            let paused = self.desk.capture.as_ref().unwrap().paused.load(Ordering::Relaxed);
+            let compact = r.width() < 700.;
+            let tx = if compact { r.left() + 225. } else { r.center().x };
+            for (name, offset) in [("Stop", -16.), ("Pause", 16.), ("Record", 80.)] {
+                let x = tx + offset * if compact { 0.88 } else { 1. };
+                if icon(u, x, r.bottom() - 34., name, name == "Record" || (name == "Pause" && paused)).clicked() {
+                    *cmd = if name == "Pause" { "Pause" } else { "Stop" }.into();
+                }
+            }
+            return;
+        }
         let c = self.desk.capture.as_mut().unwrap();
 
         let n = c.frames();
         let sr = c.sr as usize;
-        let offset=(self.desk.record_at.unwrap_or(0) as f64*sr as f64/self.desk.new_rate as f64) as usize;
         let page = 10 * sr;
         let start = n.saturating_sub(1) / page * page;
         block(u, r, PANEL);
@@ -1105,7 +1193,7 @@ impl App {
             txt(
                 u,
                 rect(x(i), body.top() - 22., 65., 20.),
-                &time(offset+i, c.sr),
+                &time(i, c.sr),
                 DIM,
             );
             block(u, rect(x(i), body.top(), 1., body.height()), GRID);
@@ -1136,7 +1224,7 @@ impl App {
         u.painter().text(
             pos2(body.left(), y + 14.),
             Align2::LEFT_CENTER,
-            time(offset+n, c.sr),
+            time(n, c.sr),
             FontId::monospace(16.),
             M,
         );

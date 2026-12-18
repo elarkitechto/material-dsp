@@ -114,7 +114,13 @@ impl App {
                     self.name=doc.name();
                     let o=&self.prefs.options;
                     match crate::capture::Capture::start(&o.api,&o.input,o.input_map,d.new_channels){
-                        Ok(c)=>{d.record_at=Some(doc.pos);d.capture=Some(c);d.freq=false;}
+                        Ok(c) => {
+                            let at = doc.pos;
+                            self.docs[self.idx].sel = [at; 2];
+                            d.record_at = Some(at);
+                            d.capture = Some(c);
+                            d.freq = false;
+                        }
                         Err(e)=>{self.report=e.to_string();self.popup="Operation failed".into();}
                     }
                 }else{self.popup="Record Audio File".into();}

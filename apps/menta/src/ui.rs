@@ -1041,6 +1041,7 @@ impl App {
         }
         if failed || native_close || cmd == "Stop" || c.frames() == c.limit() || stop {
             let mut a = self.desk.capture.take().unwrap().finish();
+            let record_at = self.desk.record_at.take();
             if a.len() > 0 {
                 let d = &self.desk;
                 let opt = Export {
@@ -1061,16 +1062,17 @@ impl App {
                     a
                 });
                 let n = a.len();
-                if let Some(at)=self.desk.record_at.take() && let Some(doc)=self.docs.get_mut(self.idx) {
+                if let Some(at)=record_at && let Some(doc)=self.docs.get_mut(self.idx) {
                     let mut snap=doc.snap.clone();
                     let ch=snap.a.ch;
                     let end=(at+n).min(snap.a.len());
                     if a.sr==snap.a.sr && a.ch==ch && let Ok(x)=snap.a.x.replace(at*ch..end*ch,&a.x){
                         snap.a.x=x;
+                        let view = editor::take_view(doc.view, snap.a.len(), at + n);
                         doc.change(snap);
-                        doc.sel=[at,at+n];
-                        doc.pos=at+n;
-                        doc.view=[0,doc.snap.a.len()];
+                        doc.pos = at + n;
+                        doc.sel = [doc.pos; 2];
+                        doc.view = view;
                         self.changed();
                     }else{self.add_take("Recovered take.wav".into(),a);}
                 }else{

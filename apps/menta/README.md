@@ -6,7 +6,7 @@ Menta is a waveform editor for preparing audio deliveries. Open several files, w
 
 ## Working with audio
 
-- Open, play and edit WAV, AIFF, FLAC and MP3 audio. Record into a new document.
+- Open, play and edit WAV, AIFF, FLAC and MP3 audio. Record into a new document or from the cursor in an open waveform. Undo a take in one step.
 - Select ranges, adjust gain, reverse audio and undo edits. Session recovery helps restore interrupted work.
 - Audition effects through the rack, inspect frequency content and measure loudness and true peak.
 - Match loudness across files and prepare batch exports with sample format and rate conversion.

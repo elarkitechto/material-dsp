@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.57 · 2026-12-17
+
+- Watch the take appear over the original waveform while recording. The view keeps its zoom and follows the playhead. Stopping leaves the cursor at the end of the take and preserves the audio that follows.
+- Show the same candy artwork in About on both platforms. The macOS Dock keeps its rounded icon.
+
 ## 0.1.56 · 2026-12-17
 
 - Use LAME 4.1 on Windows x64 and Apple Silicon. Both packages include the encoder and its source archive. MP3 export needs no separate installation.
